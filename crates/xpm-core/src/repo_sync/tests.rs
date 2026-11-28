@@ -1,5 +1,10 @@
 use super::*;
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
 #[test]
 fn expand_repo_url_substitutes_placeholders() {
     let url = expand_repo_url(
@@ -229,4 +234,291 @@ fn package_candidates_include_server_and_github_release() {
     assert!(candidates
             .iter()
             .any(|u| u == "https://github.com/xfetch-cli/xfetch/releases/download/xfetch-0.1.0-1/xfetch-0.1.0-1-x86_64.xp"));
+}
+
+#[derive(Clone)]
+struct MirrorState {
+    db: Vec<u8>,
+    db_etag: String,
+    files: Vec<u8>,
+    files_etag: String,
+    serve_files: bool,
+}
+
+#[derive(Debug, Clone)]
+struct MirrorRequest {
+    path: String,
+    if_none_match: Option<String>,
+}
+
+struct HttpMirror {
+    base_url: String,
+    state: Arc<Mutex<MirrorState>>,
+    requests: Arc<Mutex<Vec<MirrorRequest>>>,
+}
+
+impl HttpMirror {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let state = Arc::new(Mutex::new(MirrorState {
+            db: b"db-v1".to_vec(),
+            db_etag: "\"db-v1\"".to_string(),
+            files: b"files-v1".to_vec(),
+            files_etag: "\"files-v1\"".to_string(),
+            serve_files: true,
+        }));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let server_state = Arc::clone(&state);
+        let server_requests = Arc::clone(&requests);
+
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+                let if_none_match = request.lines().skip(1).find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("if-none-match")
+                        .then(|| value.trim().to_string())
+                });
+                server_requests
+                    .lock()
+                    .expect("requests")
+                    .push(MirrorRequest {
+                        path: path.clone(),
+                        if_none_match: if_none_match.clone(),
+                    });
+
+                let state = server_state.lock().expect("state");
+                let (body, etag) = if path.ends_with("/core.db") || path == "/core.db" {
+                    (Some(state.db.clone()), Some(state.db_etag.clone()))
+                } else if path.ends_with("/core.files") || path == "/core.files" {
+                    if state.serve_files {
+                        (Some(state.files.clone()), Some(state.files_etag.clone()))
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    (None, None)
+                };
+                drop(state);
+
+                let response = match (body, etag) {
+                    (Some(body), Some(etag)) => {
+                        if if_none_match.as_deref() == Some(etag.as_str()) {
+                            format!(
+                                "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            .into_bytes()
+                        } else {
+                            let mut response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: {etag}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            )
+                            .into_bytes();
+                            response.extend_from_slice(&body);
+                            response
+                        }
+                    }
+                    _ => {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    }
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+
+        Self {
+            base_url: format!("http://127.0.0.1:{port}"),
+            state,
+            requests,
+        }
+    }
+
+    fn set_db(&self, body: &[u8], etag: &str) {
+        let mut state = self.state.lock().expect("state");
+        state.db = body.to_vec();
+        state.db_etag = etag.to_string();
+    }
+
+    fn set_serve_files(&self, serve: bool) {
+        self.state.lock().expect("state").serve_files = serve;
+    }
+
+    fn take_requests(&self) -> Vec<MirrorRequest> {
+        std::mem::take(&mut *self.requests.lock().expect("requests"))
+    }
+}
+
+fn http_repo(mirror: &HttpMirror) -> Repository {
+    Repository {
+        name: "core".to_string(),
+        server: vec![mirror.base_url.clone()],
+        sig_level: None,
+        database_sig_level: None,
+    }
+}
+
+fn sync_options(force: bool, need_files: bool) -> SyncOptions {
+    SyncOptions { force, need_files }
+}
+
+#[test]
+fn http_sync_reuses_unchanged_databases_and_force_bypasses_validators() {
+    let mirror = HttpMirror::start();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+    let repo = http_repo(&mirror);
+
+    let first = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("first sync");
+    assert!(first.db_downloaded);
+    assert!(first.files_downloaded);
+    assert!(sync.join("core.db").is_file());
+    assert!(sync.join("core.files").is_file());
+    let first_requests = mirror.take_requests();
+    assert_eq!(first_requests.len(), 2, "{first_requests:?}");
+    assert!(first_requests
+        .iter()
+        .all(|request| request.if_none_match.is_none()));
+
+    let second = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("second sync");
+    assert!(!second.db_downloaded);
+    assert!(!second.files_downloaded);
+    let second_requests = mirror.take_requests();
+    assert_eq!(second_requests.len(), 2, "{second_requests:?}");
+    assert!(second_requests
+        .iter()
+        .all(|request| request.if_none_match.is_some()));
+
+    let forced = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(true, true),
+    )
+    .expect("forced sync");
+    assert!(forced.db_downloaded);
+    assert!(forced.files_downloaded);
+    let forced_requests = mirror.take_requests();
+    assert_eq!(forced_requests.len(), 2, "{forced_requests:?}");
+    assert!(forced_requests
+        .iter()
+        .all(|request| request.if_none_match.is_none()));
+}
+
+#[test]
+fn http_sync_forces_files_when_the_database_changed() {
+    let mirror = HttpMirror::start();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+    let repo = http_repo(&mirror);
+
+    sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("first sync");
+    mirror.take_requests();
+
+    mirror.set_db(b"db-v2", "\"db-v2\"");
+    let second = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("second sync");
+    assert!(second.db_downloaded);
+    assert!(second.files_downloaded);
+
+    let requests = mirror.take_requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.path.ends_with("/core.db"))
+            .count(),
+        1,
+        "{requests:?}"
+    );
+    let files_requests: Vec<&MirrorRequest> = requests
+        .iter()
+        .filter(|request| request.path.ends_with("/core.files"))
+        .collect();
+    assert_eq!(files_requests.len(), 2, "{requests:?}");
+    assert_eq!(
+        files_requests[0].if_none_match.as_deref(),
+        Some("\"files-v1\"")
+    );
+    assert_eq!(files_requests[1].if_none_match, None);
+}
+
+#[test]
+fn sync_can_skip_the_files_database() {
+    let mirror = HttpMirror::start();
+    mirror.set_serve_files(false);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+    let repo = http_repo(&mirror);
+
+    let result = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, false),
+    )
+    .expect("db-only sync");
+    assert!(result.db_downloaded);
+    assert!(!result.files_downloaded);
+    let requests = mirror.take_requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(requests[0].path.ends_with("/core.db"));
 }

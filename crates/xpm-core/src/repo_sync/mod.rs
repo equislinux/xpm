@@ -25,6 +25,26 @@ pub struct RepoSyncResult {
     pub files_downloaded: bool,
 }
 
+/// Options controlling a repository database sync.
+#[derive(Debug, Clone, Copy)]
+pub struct SyncOptions {
+    /// Ignore HTTP validators and local freshness checks.
+    pub force: bool,
+    /// Fetch `<repo>.files` in addition to `<repo>.db`.
+    pub need_files: bool,
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        // The historical `sync_repo_databases` entry point always downloaded
+        // both databases. Keep that behavior for direct callers/tests.
+        Self {
+            force: true,
+            need_files: true,
+        }
+    }
+}
+
 /// Expand `$repo` and `$arch` placeholders in a repository server URL.
 pub fn expand_repo_url(server: &str, repo: &str, arch: &str) -> String {
     server.replace("$repo", repo).replace("$arch", arch)
@@ -40,16 +60,16 @@ mod progress;
 mod transfer;
 mod verify;
 
-pub use db::sync_repo_databases;
+pub use db::{sync_repo_databases, sync_repo_databases_with_options};
 pub use download::{
     download_first_available, download_first_available_checked, download_first_available_quiet,
     download_first_available_tracked, package_download_candidates,
 };
 pub use verify::{verify_remote_signature, verify_remote_signature_any, verify_sha256};
 
-use download::{download_with_retries, http_client};
+use download::{download_with_retries, download_with_retries_outcome, http_client};
 use progress::DownloadProgress;
-use transfer::download_once;
+use transfer::{download_once_conditional, DownloadCondition, DownloadOutcome};
 
 #[cfg(test)]
 mod tests;

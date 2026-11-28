@@ -3,6 +3,14 @@
 use super::*;
 
 pub(super) fn cmd_sync(config: &XpmConfig, args: &cli::SyncArgs) -> Result<()> {
+    cmd_sync_with_options(config, args, true)
+}
+
+pub(super) fn cmd_sync_with_options(
+    config: &XpmConfig,
+    args: &cli::SyncArgs,
+    need_files: bool,
+) -> Result<()> {
     let force = if args.force { " (forced)" } else { "" };
     println!(":: Synchronizing package databases{force}...");
 
@@ -15,6 +23,10 @@ pub(super) fn cmd_sync(config: &XpmConfig, args: &cli::SyncArgs) -> Result<()> {
         .clone()
         .unwrap_or_else(|| std::env::consts::ARCH.to_string());
     let sync_dir = config.options.db_path.join("sync");
+    let sync_options = SyncOptions {
+        force: args.force,
+        need_files,
+    };
 
     let remote_results = sync_repositories_in_parallel(
         &config.repositories,
@@ -27,6 +39,7 @@ pub(super) fn cmd_sync(config: &XpmConfig, args: &cli::SyncArgs) -> Result<()> {
             .database_sig_level
             .unwrap_or(config.options.sig_level),
         config.options.keyring_path(),
+        sync_options,
     );
     let mut remote_by_repo: HashMap<String, Result<xpm_core::repo_sync::RepoSyncResult, XpmError>> =
         remote_results.into_iter().collect();
@@ -42,6 +55,8 @@ pub(super) fn cmd_sync(config: &XpmConfig, args: &cli::SyncArgs) -> Result<()> {
                 println!("     mirror: {}", result.mirror);
                 if result.db_downloaded {
                     println!("     remote: {}.db updated", repo.name);
+                } else {
+                    println!("     remote: {}.db up to date", repo.name);
                 }
                 if result.files_downloaded {
                     println!("     remote: {}.files updated", repo.name);
@@ -58,24 +73,30 @@ pub(super) fn cmd_sync(config: &XpmConfig, args: &cli::SyncArgs) -> Result<()> {
         if db_path.exists() {
             match parse_sync_db_cached(&db_path, &repo.name) {
                 Ok(mut db) => {
-                    let files_path = sync_dir.join(format!("{}.files", repo.name));
-                    if files_path.exists() {
-                        if let Err(err) = merge_files_db(&files_path, &mut db) {
-                            tracing::warn!(
-                                repo = %repo.name,
-                                path = %files_path.display(),
-                                error = %err,
-                                "failed to parse .files database"
-                            );
+                    if need_files {
+                        let files_path = sync_dir.join(format!("{}.files", repo.name));
+                        if files_path.exists() {
+                            if let Err(err) = merge_files_db(&files_path, &mut db) {
+                                tracing::warn!(
+                                    repo = %repo.name,
+                                    path = %files_path.display(),
+                                    error = %err,
+                                    "failed to parse .files database"
+                                );
+                            }
                         }
                     }
 
-                    let with_files = db.entries.iter().filter(|e| !e.files.is_empty()).count();
-                    println!(
-                        "     local db: {} package(s) loaded ({} with file lists)",
-                        db.entries.len(),
-                        with_files
-                    );
+                    if need_files {
+                        let with_files = db.entries.iter().filter(|e| !e.files.is_empty()).count();
+                        println!(
+                            "     local db: {} package(s) loaded ({} with file lists)",
+                            db.entries.len(),
+                            with_files
+                        );
+                    } else {
+                        println!("     local db: {} package(s) loaded", db.entries.len());
+                    }
                 }
                 Err(err) => {
                     tracing::warn!(
@@ -135,6 +156,7 @@ pub(super) fn sync_repositories_in_parallel(
     max_parallel: usize,
     default_database_sig_level: xpm_core::config::SigLevel,
     keyring_path: PathBuf,
+    options: SyncOptions,
 ) -> Vec<(
     String,
     Result<xpm_core::repo_sync::RepoSyncResult, XpmError>,
@@ -152,13 +174,14 @@ pub(super) fn sync_repositories_in_parallel(
 
             handles.push(thread::spawn(move || {
                 let name = repo_clone.name.clone();
-                let result = sync_repo_databases(
+                let result = sync_repo_databases_with_options(
                     &repo_clone,
                     &arch_owned,
                     &sync_dir_owned,
                     retries,
                     default_database_sig_level,
                     &keyring_path_owned,
+                    options,
                 );
                 (name, result)
             }));

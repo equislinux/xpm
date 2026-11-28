@@ -158,6 +158,17 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
             .collect();
 
         let mut already_satisfied = 0usize;
+        // Index repository entries by package name so mapping the solver
+        // result back to an exact archive does not scan every repository
+        // package for every resolved dependency.
+        let mut entries_by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, (_, entry)) in sync_entries.iter().enumerate() {
+            entries_by_name
+                .entry(entry.name.as_str())
+                .or_default()
+                .push(index);
+        }
+
         // Map solved candidates back to their repository entry (exact version).
         for (candidate, explicit, is_installed) in plan {
             if is_installed {
@@ -171,17 +182,19 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
                 continue;
             }
 
-            let selected = sync_entries
-                .iter()
-                .find(|(repo, entry)| {
-                    entry.name == candidate.name
-                        && Version::parse(&entry.version) == candidate.version
-                        && candidate
-                            .repo
-                            .as_deref()
-                            .is_none_or(|selected_repo| repo.name == selected_repo)
-                })
-                .cloned();
+            let selected = entries_by_name
+                .get(candidate.name.as_str())
+                .and_then(|indices| {
+                    indices.iter().find_map(|&index| {
+                        let (repo, entry) = &sync_entries[index];
+                        (Version::parse(&entry.version) == candidate.version
+                            && candidate
+                                .repo
+                                .as_deref()
+                                .is_none_or(|selected_repo| repo.name == selected_repo))
+                        .then(|| (repo.clone(), entry.clone()))
+                    })
+                });
             let Some((repo, entry)) = selected else {
                 return Err(XpmError::PackageNotFound {
                     name: candidate.name.clone(),

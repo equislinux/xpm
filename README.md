@@ -5,7 +5,7 @@
 <p align="center">
     <img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg">
     <img alt="Rust" src="https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white">
-    <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-blue">
+    <img alt="Version" src="https://img.shields.io/badge/version-0.1.1-blue">
     <img alt="Tests" src="https://img.shields.io/badge/tests-local%20suite-2ea44f">
     <img alt="Status" src="https://img.shields.io/badge/Status-Active%20Development-2ea44f">
 </p>
@@ -516,7 +516,8 @@ sudo xpm install xpkg
 
 <h2 align="center" id="license">License</h2>
 
-<p>GPL-3.0-or-later. See <a href="LICENSE">LICENSE</a>.</p>
+<p>GPL-3.0-or-later. See <a href="LICENSE">LICENSE</a>.
+Contributors are acknowledged in <a href="ACKNOWLEDGMENTS.md">ACKNOWLEDGMENTS.md</a>.</p>
 
 <h2 align="center" id="command-cheatsheet">Command Cheatsheet</h2>
 

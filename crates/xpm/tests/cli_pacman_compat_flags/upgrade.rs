@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn download_only_ignoregroup_assume_installed_and_sysroot() {
@@ -122,5 +123,56 @@ fn upgrade_allows_a_file_to_move_to_another_package() {
         stdout(&owner).contains("owned by openssl-compat 1.0-1"),
         "{}",
         stdout(&owner)
+    );
+}
+
+#[test]
+fn upgrade_reuses_a_checksum_valid_cache_entry() {
+    let fixture = Fixture::new();
+    fixture.add_installed("kernel", "1.0-1");
+    fixture.publish("core", &[Entry::new("kernel", "2.0-1")]);
+
+    let filename = format!("kernel-2.0-1-{}.pkg.tar.zst", fixture.arch);
+    let mirror_package = fixture.mirror.join(&fixture.arch).join(&filename);
+    let cached = fixture.cache_dir.join(&filename);
+    fs::copy(&mirror_package, &cached).expect("seed cache");
+    fs::set_permissions(&cached, fs::Permissions::from_mode(0o444)).expect("readonly cache");
+
+    let upgrade = fixture.run(&["upgrade"]);
+    assert_success(&upgrade);
+
+    let mode = fs::metadata(&cached)
+        .expect("cached metadata")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o777,
+        0o444,
+        "a valid cache entry must be reused, not re-downloaded"
+    );
+    let version =
+        fs::read_to_string(fixture.local_db().join("kernel/version")).expect("kernel version");
+    assert_eq!(version.trim(), "2.0-1");
+}
+
+#[test]
+fn upgrade_redownloads_a_corrupt_cache_entry() {
+    let fixture = Fixture::new();
+    fixture.add_installed("kernel", "1.0-1");
+    fixture.publish("core", &[Entry::new("kernel", "2.0-1")]);
+
+    let filename = format!("kernel-2.0-1-{}.pkg.tar.zst", fixture.arch);
+    let cached = fixture.cache_dir.join(&filename);
+    fs::write(&cached, b"not-a-real-package").expect("corrupt cache");
+
+    let upgrade = fixture.run(&["upgrade"]);
+    assert_success(&upgrade);
+
+    let content = fs::read_to_string(fixture.root.join("usr/bin/kernel")).expect("kernel binary");
+    assert_eq!(content.trim(), "kernel");
+    let cached_size = fs::metadata(&cached).expect("cached metadata").len();
+    assert!(
+        cached_size > b"not-a-real-package".len() as u64,
+        "the corrupt cache entry must be replaced by a freshly downloaded package"
     );
 }

@@ -20,6 +20,25 @@ pub fn verify_remote_signature_any(
             retries,
         );
     }
+
+    // A cached `.sig` that still verifies means the package did not change.
+    // Verify it locally instead of forcing a network round-trip for every
+    // already-cached package; if it is stale or corrupt, fall through to the
+    // normal mirror download below.
+    let cached_sig = signature_cache_path(artifact_path);
+    if cached_sig.is_file() {
+        if let Ok(VerifyOutcome::Good { key_id }) =
+            verify_file(artifact_path, &cached_sig, keyring_path)
+        {
+            tracing::debug!(
+                artifact = %artifact_path.display(),
+                key_id,
+                "using cached signature"
+            );
+            return Ok(());
+        }
+    }
+
     let mut last_error = None;
     let mut unique = Vec::new();
     for url in sig_urls {
@@ -142,15 +161,25 @@ fn signature_cache_path(artifact_path: &Path) -> PathBuf {
 }
 
 /// Verify SHA-256 for a file if checksum metadata is available.
+///
+/// The file is read in fixed-size chunks so a multi-gigabyte package does not
+/// have to fit in memory just to validate it.
 pub fn verify_sha256(path: &Path, expected_hex: &str) -> XpmResult<()> {
     let expected = expected_hex.trim();
     if expected.is_empty() {
         return Ok(());
     }
 
-    let bytes = fs::read(path)?;
+    let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    hasher.update(&bytes);
+    let mut buffer = [0u8; 65536];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
     let actual = format!("{:x}", hasher.finalize());
 
     if actual.eq_ignore_ascii_case(expected) {

@@ -45,11 +45,10 @@ pub fn check_file_conflicts_with_removals(
 
     let mut conflicts = Vec::new();
 
-    for (index, first) in targets.iter().enumerate() {
-        for second in targets.iter().skip(index + 1) {
-            find_target_conflicts(root, first, second, overwrite, &mut conflicts);
-        }
-    }
+    // Index targets by their canonical path once. Only packages that ship the
+    // same path need a pairwise comparison, so large upgrade transactions no
+    // longer perform an O(n²) sweep over every package pair.
+    find_all_target_conflicts(root, &targets, overwrite, &mut conflicts);
 
     for target in &targets {
         find_filesystem_conflicts(root, &owners, target, removed, overwrite, &mut conflicts);
@@ -102,46 +101,79 @@ fn prepare_targets(targets: &[TargetManifest]) -> XpmResult<Vec<PreparedTarget<'
         .collect()
 }
 
-fn find_target_conflicts(
+fn find_all_target_conflicts(
     root: &Path,
-    first: &PreparedTarget<'_>,
-    second: &PreparedTarget<'_>,
+    targets: &[PreparedTarget<'_>],
     overwrite: &OverwritePatterns,
     conflicts: &mut Vec<FileConflict>,
 ) {
-    let mut left = 0;
-    let mut right = 0;
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
 
-    while left < first.files.len() && right < second.files.len() {
-        match path_cmp(&first.files[left], &second.files[right]) {
-            std::cmp::Ordering::Less => left += 1,
-            std::cmp::Ordering::Greater => right += 1,
-            std::cmp::Ordering::Equal => {
-                let first_path = &first.files[left];
-                let second_path = &second.files[right];
-                let both_directories = first_path.ends_with('/') && second_path.ends_with('/');
-
-                if !both_directories {
-                    let path = rooted(root, first_path);
-                    let forced = overwrite.matches(first_path, &path)
-                        && second.file_set.contains(first_path);
-
-                    if !forced {
-                        conflicts.push(FileConflict {
-                            target: first.manifest.name.clone(),
-                            path,
-                            kind: ConflictKind::TargetTarget,
-                            owner: None,
-                            other_target: Some(second.manifest.name.clone()),
-                        });
-                    }
-                }
-
-                left += 1;
-                right += 1;
+    for (index, target) in targets.iter().enumerate() {
+        for path in &target.files {
+            let key = path.strip_suffix('/').unwrap_or(path);
+            let bucket = by_key.entry(key).or_default();
+            if !bucket.contains(&index) {
+                bucket.push(index);
             }
         }
     }
+
+    for (key, indices) in by_key {
+        if indices.len() < 2 {
+            continue;
+        }
+        for left in 0..indices.len() {
+            for right in left + 1..indices.len() {
+                let first = &targets[indices[left]];
+                let second = &targets[indices[right]];
+                let (first_file, first_dir) = path_forms(first, key);
+                let (second_file, _) = path_forms(second, key);
+
+                // Two packages may share a directory; that is not a conflict.
+                // If either side ships the path as a file, the pair conflicts
+                // exactly once, matching the previous sorted-merge behavior.
+                if first_file.is_none() && second_file.is_none() {
+                    continue;
+                }
+
+                let first_path = first_file
+                    .or(first_dir)
+                    .expect("indexed target path must exist");
+                let rooted_path = rooted(root, first_path);
+                let forced = overwrite.matches(first_path, &rooted_path)
+                    && second.file_set.contains(first_path);
+                if forced {
+                    continue;
+                }
+
+                conflicts.push(FileConflict {
+                    target: first.manifest.name.clone(),
+                    path: rooted_path,
+                    kind: ConflictKind::TargetTarget,
+                    owner: None,
+                    other_target: Some(second.manifest.name.clone()),
+                });
+            }
+        }
+    }
+}
+
+/// File and directory spellings of `key` in a target (`foo` and `foo/`).
+fn path_forms<'a>(target: &'a PreparedTarget<'_>, key: &str) -> (Option<&'a str>, Option<&'a str>) {
+    let mut file = None;
+    let mut dir = None;
+    for path in &target.files {
+        if path.strip_suffix('/').unwrap_or(path) != key {
+            continue;
+        }
+        if path.ends_with('/') {
+            dir = Some(path.as_str());
+        } else {
+            file = Some(path.as_str());
+        }
+    }
+    (file, dir)
 }
 
 fn find_filesystem_conflicts(

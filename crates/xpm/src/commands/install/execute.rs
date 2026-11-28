@@ -36,6 +36,7 @@ pub(super) fn run(
         &arch,
         cache_dir,
         config.options.parallel_downloads,
+        false,
     )?;
     let keyring_path = config.options.keyring_path();
     let verification = verify_signatures_parallel(

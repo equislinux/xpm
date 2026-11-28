@@ -61,6 +61,12 @@ Open an issue on GitHub with:
 
 Be respectful and constructive. We are building tools for the community.
 
+## Recognition
+
+Contributors are acknowledged in [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
+After a contribution is merged, the maintainer may add the contributor's
+preferred name or handle and a short description of the contribution.
+
 ## License
 
 By contributing, you agree that your contributions will be licensed under

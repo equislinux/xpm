@@ -6,8 +6,8 @@ pub(super) fn build(
     config: &XpmConfig,
     args: &cli::UpgradeArgs,
     no_confirm: bool,
+    snapshot: &InstalledSnapshot,
 ) -> Result<Option<UpgradePlan>> {
-    let local_db_dir = config.options.db_path.join("local");
     let sync_dir = config.options.db_path.join("sync");
     let assumed = assume_installed_candidates(&args.assume_installed)
         .context("invalid --assume-installed")?;
@@ -19,7 +19,7 @@ pub(super) fn build(
         )
     })?;
 
-    let installed = read_installed_versions(&local_db_dir)?;
+    let installed = snapshot.versions().clone();
     if installed.is_empty() {
         println!(":: No packages are currently installed in xpm local database.");
         return Ok(None);
@@ -66,13 +66,12 @@ pub(super) fn build(
     let mut installed_replacements: Vec<xpm_core::replace::InstalledReplacement> =
         Vec::with_capacity(installed.len());
     for (name, version) in &installed {
-        let groups = local_db::read_groups(&local_db_dir, name)?;
+        let groups = snapshot.groups(name).to_vec();
         installed_groups.insert(name.clone(), groups.clone());
         installed_replacements.push(xpm_core::replace::InstalledReplacement {
             name: name.clone(),
             version: Version::parse(version),
-            reason: InstallReason::read_optional(&local_db_dir, name)
-                .unwrap_or(InstallReason::Explicit),
+            reason: snapshot.reason(name).unwrap_or(InstallReason::Explicit),
             groups,
         });
     }

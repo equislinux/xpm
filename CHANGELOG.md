@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.1] - 2026-11-28
+
+### Performance
+
+- `upgrade` now downloads packages, verifies signatures and reads package
+  metadata in parallel; the transaction commit keeps its original order.
+- Checksum-valid cache entries and cached `.sig` files are reused. A failed
+  cached signature triggers one fresh download before aborting.
+- SHA-256 validation streams files instead of loading them into memory, and
+  cached checksums are verified in parallel.
+- Repository sync uses ETag/`If-None-Match` (304), downloads `.db` and `.files`
+  concurrently, and skips `.files` in the internal sync performed by
+  `upgrade`. `--force` now bypasses validators.
+- Package resolution and file-conflict detection use indexes instead of
+  repeated linear scans, and upgrades read the local database once per phase.
+
+### Documentation
+
+- Added `ACKNOWLEDGMENTS.md` and a project attribution appendix to `LICENSE`.
+
+### Validation
+
+- `scripts/ci-local.sh`, `cargo test --workspace` (493 tests), clippy, release
+  build and local install/upgrade sandboxes pass.
+
 ## [2026-11-27]
 
 ### Fixed

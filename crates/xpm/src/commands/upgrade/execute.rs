@@ -1,5 +1,8 @@
 //! Upgrade execution: download, verify, transact and record.
 
+use super::super::download::{
+    prefetch_downloads, read_metadata_parallel, verify_signatures_parallel,
+};
 use super::*;
 
 pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan) -> Result<()> {
@@ -15,6 +18,10 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
     let mut target_pkgs: Vec<depcheck::InstallTarget> = Vec::new();
 
     let mut tx = open_transaction(config)?;
+    // Re-read the local database once the transaction lock is held. The plan
+    // used its own snapshot before the confirmation prompt; execute must see
+    // the same state other package-manager writers would observe.
+    let snapshot = InstalledSnapshot::load(&local_db_dir)?;
     let hooks = HookChain::default();
     tx.set_hooks(hooks);
     tx.set_shell_integration(
@@ -22,40 +29,100 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
     );
     tx.set_scriptlet_mode(config.options.scriptlet_mode);
 
+    // Fetch and verify the whole upgrade plan before touching the transaction.
+    // The shared pipeline comes from `install`: parallel downloads, checksum
+    // validation, mirror failover and parallel signature verification.
+    let resolved: Vec<(Repository, RepoEntry, bool)> = plan
+        .items
+        .iter()
+        .map(|item| (item.repo.clone(), item.entry.clone(), item.is_new))
+        .collect();
+    let keyring_path = config.options.keyring_path();
+    let mirrors = prefetch_downloads(
+        &resolved,
+        &HashMap::new(),
+        false,
+        &arch,
+        cache_dir,
+        config.options.parallel_downloads,
+        true,
+    )?;
+    let verification = verify_signatures_parallel(
+        &resolved,
+        &mirrors,
+        &HashMap::new(),
+        false,
+        &arch,
+        cache_dir,
+        &keyring_path,
+        config.options.sig_level,
+        config.options.parallel_downloads,
+    )?;
+    let metadata = read_metadata_parallel(
+        &resolved,
+        &arch,
+        cache_dir,
+        config.options.parallel_downloads,
+    )?;
+
     let mut journal_pkgs = Vec::new();
 
-    for item in plan.items {
+    for (index, item) in plan.items.into_iter().enumerate() {
         let repo = &item.repo;
         let entry = &item.entry;
         let local_version = &item.local_version;
         let is_new = item.is_new;
         let filename = entry.resolved_filename(&arch);
-
         let dest = cache_dir.join(&filename);
-        let urls = package_download_candidates(repo, &arch, entry);
-        let mirror = download_first_available(&urls, &dest, 3).with_context(|| {
-            format!(
+
+        let mut mirror = mirrors[index].clone().ok_or_else(|| {
+            anyhow::anyhow!(
                 "failed to download '{}' from repo '{}'",
-                entry.name, repo.name
+                entry.name,
+                repo.name
             )
         })?;
+        let mut metadata = metadata[index].clone();
 
-        let sig_level = repo.sig_level.unwrap_or(config.options.sig_level);
-        let keyring_path = config.options.keyring_path();
-        let sig_url = format!("{mirror}.sig");
-        verify_remote_signature(&dest, &sig_url, sig_level, &keyring_path, 3).with_context(
-            || {
-                format!(
-                    "signature verification failed for '{}' from repo '{}'",
-                    entry.name, repo.name
-                )
-            },
-        )?;
+        // A cached package only reaches this point after its SHA-256 matched
+        // the repository metadata. If its cached signature is stale/corrupt,
+        // fetch a fresh package + signature once instead of failing the whole
+        // upgrade on an old cache artifact.
+        if let Some(Some(Err(err))) = verification.get(index) {
+            tracing::warn!(
+                package = %entry.name,
+                error = %err,
+                "signature verification failed; re-downloading package"
+            );
+            let urls = package_download_candidates(repo, &arch, entry);
+            mirror = download_first_available_checked(&urls, &dest, 1, entry.sha256sum.as_deref())
+                .with_context(|| {
+                    format!(
+                        "failed to re-download '{}' from repo '{}'",
+                        entry.name, repo.name
+                    )
+                })?;
 
-        let metadata = Arc::new(
-            read_metadata(&dest)
-                .with_context(|| format!("failed to read metadata from {}", dest.display()))?,
-        );
+            let sig_level = repo.sig_level.unwrap_or(config.options.sig_level);
+            let mut sig_urls: Vec<String> = package_download_candidates(repo, &arch, entry)
+                .into_iter()
+                .map(|url| format!("{url}.sig"))
+                .collect();
+            sig_urls.retain(|url| url != &format!("{mirror}.sig"));
+            sig_urls.insert(0, format!("{mirror}.sig"));
+            verify_remote_signature_any(&dest, &sig_urls, sig_level, &keyring_path, 1)
+                .with_context(|| {
+                    format!(
+                        "signature verification failed for '{}' from repo '{}' after re-download",
+                        entry.name, repo.name
+                    )
+                })?;
+            metadata = Arc::new(
+                read_metadata(&dest)
+                    .with_context(|| format!("failed to read metadata from {}", dest.display()))?,
+            );
+        }
+
         tx.cache_package_metadata(dest.clone(), metadata.clone());
         target_manifests.push(target_manifest(&local_db_dir, &entry.name, &metadata)?);
         target_pkgs.push(install_target(&metadata.meta, &entry.version));
@@ -65,7 +132,8 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
         } else if is_new {
             InstallReason::Dep
         } else {
-            InstallReason::read_optional(&local_db_dir, &entry.name)
+            snapshot
+                .reason(&entry.name)
                 .unwrap_or(InstallReason::Explicit)
         };
         let origin = Some(repo.name.clone());
@@ -119,7 +187,7 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
         return Ok(());
     }
 
-    let mut installed_pkgs = load_installed_pkgs(&local_db_dir)?;
+    let mut installed_pkgs = snapshot.packages();
     installed_pkgs.extend(assume_installed_pkgs(&plan.assumed));
     let added_pkgs: Vec<depcheck::InstalledPkg> = target_pkgs
         .iter()

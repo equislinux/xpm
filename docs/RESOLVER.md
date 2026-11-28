@@ -27,7 +27,7 @@ full solver pipeline.
 | Crate | Version | Role |
 |-------|---------|------|
 | **resolvo** | 0.10 | CDCL SAT solver — handles clause learning, unit propagation, and backtracking |
-| **itertools** | 0.14 | Combinatorial helpers (workspace utility) |
+| **itertools** | 0.14 | Transitive dependency of resolvo (not used directly) |
 
 The resolver delegates all SAT mechanics (CNF encoding, watched literals, CDCL)
 to resolvo. xpm only provides the **data model** and the

@@ -1,15 +1,31 @@
 //! Single-transfer implementation: HTTP/file copy, atomic writes and temp names.
 
 use super::*;
+use sha2::{Digest, Sha256};
 
-pub(super) fn download_once(
+#[derive(Debug, Clone, Default)]
+pub(super) struct DownloadCondition {
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct DownloadOutcome {
+    pub downloaded: bool,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+pub(super) fn download_once_conditional(
     url: &str,
     dest: &Path,
     show_progress: bool,
     tracker: Option<&ParallelDownloadProgress>,
     expected_sha256: Option<&str>,
     timeout: Option<Duration>,
-) -> XpmResult<()> {
+    condition: Option<&DownloadCondition>,
+) -> XpmResult<DownloadOutcome> {
+    let expected_sha256 = expected_sha256.filter(|expected| !expected.trim().is_empty());
     if let Some(path) = local_file_path(url) {
         tracing::debug!(url, source = %path.display(), "syncing database from local file mirror");
         copy_local_file(&path, dest, tracker)?;
@@ -19,17 +35,50 @@ pub(super) fn download_once(
                 return Err(err);
             }
         }
-        return Ok(());
+        return Ok(DownloadOutcome {
+            downloaded: true,
+            ..DownloadOutcome::default()
+        });
     }
 
     let mut request = http_client().get(url);
     if let Some(timeout) = timeout {
         request = request.timeout(timeout);
     }
-    let mut response = request
+    if let Some(condition) = condition {
+        if let Some(etag) = condition.etag.as_deref() {
+            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+        } else if let Some(last_modified) = condition.last_modified.as_deref() {
+            request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
+        }
+    }
+
+    let response = request
         .send()
-        .and_then(|r| r.error_for_status())
         .map_err(|e| XpmError::Database(format!("{url}: {e}")))?;
+
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        tracing::debug!(url, "remote metadata is not modified");
+        return Ok(DownloadOutcome {
+            downloaded: false,
+            etag: condition.and_then(|condition| condition.etag.clone()),
+            last_modified: condition.and_then(|condition| condition.last_modified.clone()),
+        });
+    }
+
+    let mut response = response
+        .error_for_status()
+        .map_err(|e| XpmError::Database(format!("{url}: {e}")))?;
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let last_modified = response
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
 
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
@@ -42,6 +91,7 @@ pub(super) fn download_once(
     let temp_path = unique_temp_path(dest);
     let result = (|| -> XpmResult<()> {
         let mut file = fs::File::create(&temp_path)?;
+        let mut hasher = expected_sha256.map(|_| Sha256::new());
         let mut downloaded: u64 = 0;
         let mut buffer = [0u8; 65536];
         let mut next_report: u64 = 25;
@@ -57,6 +107,9 @@ pub(super) fn download_once(
             }
 
             file.write_all(&buffer[..n])?;
+            if let Some(hasher) = hasher.as_mut() {
+                hasher.update(&buffer[..n]);
+            }
             downloaded += n as u64;
             if let Some(tracker) = tracker {
                 tracker.add_downloaded(n as u64);
@@ -80,8 +133,19 @@ pub(super) fn download_once(
         file.flush()?;
         // Verify before publishing the file: a concurrent downloader or a
         // broken mirror must never replace a valid cache entry with bad bytes.
-        if let Some(expected) = expected_sha256 {
-            verify_sha256(&temp_path, expected)?;
+        // The hash is computed while streaming, so the package is not read a
+        // second time just to validate it.
+        if let (Some(expected), Some(hasher)) = (expected_sha256, hasher) {
+            let expected = expected.trim();
+            let actual = format!("{:x}", hasher.finalize());
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(XpmError::Package(format!(
+                    "checksum mismatch for {}: expected {}, got {}",
+                    dest.display(),
+                    expected,
+                    actual
+                )));
+            }
         }
         fs::rename(&temp_path, dest)?;
         if let (Some(total), Some(progress)) = (total, progress.as_mut()) {
@@ -94,7 +158,11 @@ pub(super) fn download_once(
         let _ = fs::remove_file(&temp_path);
     }
     result?;
-    Ok(())
+    Ok(DownloadOutcome {
+        downloaded: true,
+        etag,
+        last_modified,
+    })
 }
 
 fn local_file_path(url: &str) -> Option<PathBuf> {
@@ -110,41 +178,47 @@ fn copy_local_file(
     dest: &Path,
     progress: Option<&ParallelDownloadProgress>,
 ) -> XpmResult<()> {
-    let data = fs::read(source)?;
+    let mut input = fs::File::open(source)?;
+    let len = input.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     if let Some(progress) = progress {
-        progress.add_total(data.len() as u64);
-        progress.add_downloaded(data.len() as u64);
+        progress.add_total(len);
     }
-    write_atomically(dest, &data)?;
-
-    if io::stderr().is_terminal() {
-        let label = dest
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "download".to_string());
-        eprintln!("{label} (local copy, {})", format_mib(data.len() as u64));
-    }
-
-    Ok(())
-}
-
-fn write_atomically(dest: &Path, bytes: &[u8]) -> XpmResult<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
 
     let temp_path = unique_temp_path(dest);
     let result = (|| -> XpmResult<()> {
-        let mut file = fs::File::create(&temp_path)?;
-        file.write_all(bytes)?;
-        file.flush()?;
+        let mut output = fs::File::create(&temp_path)?;
+        let mut buffer = [0u8; 65536];
+        loop {
+            let read = input.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            output.write_all(&buffer[..read])?;
+            if let Some(progress) = progress {
+                progress.add_downloaded(read as u64);
+            }
+        }
+        output.flush()?;
         fs::rename(&temp_path, dest)?;
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
     }
-    result
+    result?;
+
+    if io::stderr().is_terminal() {
+        let label = dest
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "download".to_string());
+        eprintln!("{label} (local copy, {})", format_mib(len));
+    }
+
+    Ok(())
 }
 
 /// Unique temp name so concurrent xpm/chroot processes can download the same
