@@ -49,42 +49,84 @@ impl Record {
 /// `version` is written last: a reader that sees the new version can rely on
 /// `depends`/`provides`/`groups` being the ones that belong to it.
 pub fn write_record(local_db_dir: &Path, record: &Record) -> XpmResult<()> {
+    prepare_record(local_db_dir, record)?.publish()
+}
+
+pub(crate) struct PreparedRecord(Vec<StagedFile>);
+
+impl PreparedRecord {
+    pub(crate) fn publish(self) -> XpmResult<()> {
+        for file in &self.0 {
+            fs::rename(&file.temporary, &file.destination)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn prepare_record(local_db_dir: &Path, record: &Record) -> XpmResult<PreparedRecord> {
     let pkg_dir = local_db_dir.join(&record.name);
     fs::create_dir_all(&pkg_dir)?;
 
-    write_list_atomic(&pkg_dir, DEPENDS_FILE, &record.depends)?;
-    write_list_atomic(&pkg_dir, PROVIDES_FILE, &record.provides)?;
-    write_list_atomic(&pkg_dir, GROUPS_FILE, &record.groups)?;
-    write_atomic(
-        &pkg_dir.join(REASON_FILE),
-        record.reason.as_str().as_bytes(),
-    )?;
-    if let Some(origin) = &record.origin {
-        write_atomic(&pkg_dir.join(ORIGIN_FILE), origin.as_bytes())?;
+    let mut files = Vec::new();
+    for (name, entries) in [
+        (DEPENDS_FILE, &record.depends),
+        (PROVIDES_FILE, &record.provides),
+        (GROUPS_FILE, &record.groups),
+    ] {
+        files.push(StagedFile::write(
+            pkg_dir.join(name),
+            list_contents(entries).as_bytes(),
+        )?);
     }
-    write_atomic(&pkg_dir.join(VERSION_FILE), record.version.as_bytes())?;
-
-    Ok(())
+    files.push(StagedFile::write(
+        pkg_dir.join(REASON_FILE),
+        record.reason.as_str().as_bytes(),
+    )?);
+    if let Some(origin) = &record.origin {
+        files.push(StagedFile::write(
+            pkg_dir.join(ORIGIN_FILE),
+            origin.as_bytes(),
+        )?);
+    }
+    files.push(StagedFile::write(
+        pkg_dir.join(VERSION_FILE),
+        record.version.as_bytes(),
+    )?);
+    Ok(PreparedRecord(files))
 }
 
-fn write_list_atomic(pkg_dir: &Path, file: &str, entries: &[String]) -> XpmResult<()> {
+fn list_contents(entries: &[String]) -> String {
     let mut out = String::new();
     for entry in entries {
         out.push_str(entry);
         out.push('\n');
     }
-    write_atomic(&pkg_dir.join(file), out.as_bytes())
+    out
 }
 
-fn write_atomic(path: &Path, contents: &[u8]) -> XpmResult<()> {
-    let tmp = temp_path(path);
-    {
-        let mut file = fs::File::create(&tmp)?;
+struct StagedFile {
+    temporary: PathBuf,
+    destination: PathBuf,
+}
+
+impl StagedFile {
+    fn write(destination: PathBuf, contents: &[u8]) -> XpmResult<Self> {
+        let temporary = temp_path(&destination);
+        let mut file = fs::File::create_new(&temporary)?;
+        let staged = Self {
+            temporary,
+            destination,
+        };
         file.write_all(contents)?;
         file.sync_all()?;
+        Ok(staged)
     }
-    fs::rename(&tmp, path)?;
-    Ok(())
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary);
+    }
 }
 
 fn temp_path(path: &Path) -> PathBuf {

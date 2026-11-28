@@ -53,6 +53,7 @@ mod files;
 mod meta;
 mod mtree;
 mod record;
+pub(crate) use record::prepare_record;
 
 pub use backup::{read_backup_list, read_mtree, write_backup_list, write_mtree};
 pub use files::{read_files, render_files, write_file_list, write_files};
