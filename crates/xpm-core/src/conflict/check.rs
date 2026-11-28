@@ -1,5 +1,9 @@
 //! Conflict checks against targets and the live filesystem.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::thread;
+
 use super::*;
 
 struct PreparedTarget<'a> {
@@ -49,10 +53,7 @@ pub fn check_file_conflicts_with_removals(
     // same path need a pairwise comparison, so large upgrade transactions no
     // longer perform an O(n²) sweep over every package pair.
     find_all_target_conflicts(root, &targets, overwrite, &mut conflicts);
-
-    for target in &targets {
-        find_filesystem_conflicts(root, &owners, target, removed, overwrite, &mut conflicts);
-    }
+    find_all_filesystem_conflicts(root, &owners, &targets, removed, overwrite, &mut conflicts);
 
     conflicts.sort_by(|left, right| {
         left.path
@@ -174,6 +175,51 @@ fn path_forms<'a>(target: &'a PreparedTarget<'_>, key: &str) -> (Option<&'a str>
         }
     }
     (file, dir)
+}
+
+fn find_all_filesystem_conflicts(
+    root: &Path,
+    owners: &OwnerIndex,
+    targets: &[PreparedTarget<'_>],
+    removed: &HashSet<String>,
+    overwrite: &OverwritePatterns,
+    conflicts: &mut Vec<FileConflict>,
+) {
+    if targets.is_empty() {
+        return;
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(targets.len());
+    let results: Mutex<Vec<Option<Vec<FileConflict>>>> =
+        Mutex::new((0..targets.len()).map(|_| None).collect());
+    let next = AtomicUsize::new(0);
+
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(target) = targets.get(index) else {
+                    break;
+                };
+                let mut found = Vec::new();
+                find_filesystem_conflicts(root, owners, target, removed, overwrite, &mut found);
+                if let Ok(mut slots) = results.lock() {
+                    slots[index] = Some(found);
+                }
+            });
+        }
+    });
+
+    let results = results
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner());
+    for found in results.into_iter().flatten() {
+        conflicts.extend(found);
+    }
 }
 
 fn find_filesystem_conflicts(

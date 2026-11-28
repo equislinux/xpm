@@ -129,20 +129,64 @@ pub(super) fn cmd_sync_with_options(
     Ok(())
 }
 
+type SyncEntriesResults = Mutex<Vec<Option<Result<Vec<RepoEntry>, String>>>>;
+
 pub(super) fn read_all_sync_entries(
     config: &XpmConfig,
     sync_dir: &Path,
 ) -> Result<Vec<(Repository, RepoEntry)>> {
-    let mut entries = Vec::new();
-    for repo in &config.repositories {
-        let db_path = sync_dir.join(format!("{}.db", repo.name));
-        if !db_path.exists() {
-            continue;
+    let repos: Vec<&Repository> = config
+        .repositories
+        .iter()
+        .filter(|repo| sync_dir.join(format!("{}.db", repo.name)).exists())
+        .collect();
+    if repos.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(repos.len());
+    let results: SyncEntriesResults = Mutex::new((0..repos.len()).map(|_| None).collect());
+    let next = AtomicUsize::new(0);
+
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&repo) = repos.get(index) else {
+                    break;
+                };
+                let db_path = sync_dir.join(format!("{}.db", repo.name));
+                let result = parse_sync_db_cached(&db_path, &repo.name)
+                    .map(|db| db.entries)
+                    .map_err(|err| {
+                        format!(
+                            "failed to parse sync db {}: {err:#}",
+                            display_rel_or_abs(&db_path)
+                        )
+                    });
+                if let Ok(mut slots) = results.lock() {
+                    slots[index] = Some(result);
+                }
+            });
         }
-        let db = parse_sync_db_cached(&db_path, &repo.name)
-            .with_context(|| format!("failed to parse sync db {}", display_rel_or_abs(&db_path)))?;
-        for entry in db.entries {
-            entries.push((repo.clone(), entry));
+    });
+
+    let results = results
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let mut entries = Vec::new();
+    for (index, result) in results.into_iter().enumerate() {
+        let repo = repos[index];
+        match result {
+            Some(Ok(db_entries)) => {
+                entries.extend(db_entries.into_iter().map(|entry| (repo.clone(), entry)));
+            }
+            Some(Err(err)) => anyhow::bail!(err),
+            None => anyhow::bail!("sync db worker did not report a result"),
         }
     }
     Ok(entries)

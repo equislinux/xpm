@@ -17,6 +17,14 @@ All notable changes to this project are documented in this file.
   `upgrade`. `--force` now bypasses validators.
 - `install` parses remote package metadata in parallel, and packages with
   `.INSTALL` join the parallel extraction batch when scriptlets are skipped.
+- `InstalledSnapshot` and per-repository `.db` parsing now run in parallel.
+- `xpm check`/`-Qk` verifies packages in parallel, and filesystem conflict
+  checks stat targets concurrently.
+- New opt-in `parallel_upgrade_extract` setting batches safe upgrades (no
+  scriptlets and no configuration backups) while keeping the sequential path
+  for anything else.
+- Successful signature verifications are cached per package/signature/keyring
+  identity, avoiding repeated `gpg` processes for unchanged artifacts.
 - Package resolution and file-conflict detection use indexes instead of
   repeated linear scans, and upgrades read the local database once per phase.
 
@@ -35,7 +43,7 @@ All notable changes to this project are documented in this file.
 
 ### Validation
 
-- `scripts/ci-local.sh`, `cargo test --workspace` (500 tests), clippy, release
+- `scripts/ci-local.sh`, `cargo test --workspace` (503 tests), clippy, release
   build and local install/upgrade sandboxes pass.
 
 ## [2026-11-27]
@@ -47,7 +55,7 @@ All notable changes to this project are documented in this file.
   the next run; upgrade reverse-dependency checks only cover packages affected
   by the transaction.
 
-## [Unreleased] - 2026-11-26
+## [0.1.1] - 2026-11-26
 
 ### Changed
 

@@ -234,7 +234,10 @@ rendering. <code>xpm-aur</code> uses <code>x</code> for <code>sync</code>/
 
 <p><code>xpm install</code> parses each package archive once for metadata, then
 extracts pure installs (no <code>.INSTALL</code> scriptlets) in parallel across
-available cores. Downloads and signature checks use up to
+available cores. With <code>--scriptlets=skip</code>, packages carrying
+<code>.INSTALL</code> also join the parallel batch. Safe upgrades join it only
+when <code>parallel_upgrade_extract = true</code> (no scriptlets or
+configuration backups). Downloads and signature checks use up to
 <code>parallel_downloads</code> workers (default 10). Progress is rendered per
 phase (download, verify, install/remove) so parallel workers do not interleave
 output and each phase has a distinct bar.</p>

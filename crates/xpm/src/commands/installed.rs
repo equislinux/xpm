@@ -47,6 +47,57 @@ pub(super) struct InstalledSnapshot {
     reasons: HashMap<String, InstallReason>,
 }
 
+struct SnapshotEntry {
+    name: String,
+    version: String,
+    depends: Vec<String>,
+    provides: Vec<String>,
+    groups: Vec<String>,
+    reason: InstallReason,
+}
+
+type SnapshotResults = Mutex<Vec<Option<Result<Option<SnapshotEntry>, String>>>>;
+
+fn read_snapshot_entry(
+    local_db_dir: &Path,
+    name: &str,
+    include_groups: bool,
+) -> Result<Option<SnapshotEntry>, String> {
+    let version_path = local_db_dir.join(name).join("version");
+    let version = match std::fs::read_to_string(&version_path) {
+        Ok(raw) => raw.trim().to_string(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(format!("failed to read {}: {err}", version_path.display()));
+        }
+    };
+    if version.is_empty() {
+        return Ok(None);
+    }
+
+    let depends = local_db::read_depends(local_db_dir, name)
+        .map_err(|err| format!("failed to read depends for {name}: {err:#}"))?
+        .unwrap_or_default();
+    let provides = local_db::read_provides(local_db_dir, name)
+        .map_err(|err| format!("failed to read provides for {name}: {err:#}"))?;
+    let groups = if include_groups {
+        local_db::read_groups(local_db_dir, name)
+            .map_err(|err| format!("failed to read groups for {name}: {err:#}"))?
+    } else {
+        Vec::new()
+    };
+    let reason = InstallReason::read(local_db_dir, name);
+
+    Ok(Some(SnapshotEntry {
+        name: name.to_string(),
+        version,
+        depends,
+        provides,
+        groups,
+        reason,
+    }))
+}
+
 impl InstalledSnapshot {
     pub(super) fn load(local_db_dir: &Path) -> Result<Self> {
         Self::load_internal(local_db_dir, false)
@@ -70,6 +121,7 @@ impl InstalledSnapshot {
             return Ok(snapshot);
         }
 
+        let mut packages = Vec::new();
         for entry in std::fs::read_dir(local_db_dir)
             .with_context(|| format!("failed to read {}", local_db_dir.display()))?
         {
@@ -77,37 +129,54 @@ impl InstalledSnapshot {
             if !entry.file_type()?.is_dir() {
                 continue;
             }
+            packages.push(entry.file_name().to_string_lossy().into_owned());
+        }
 
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let version_path = entry.path().join("version");
-            let version = match std::fs::read_to_string(&version_path) {
-                Ok(raw) => raw.trim().to_string(),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(err) => {
-                    return Err(err)
-                        .with_context(|| format!("failed to read {}", version_path.display()));
+        if packages.is_empty() {
+            return Ok(snapshot);
+        }
+
+        let workers = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(4)
+            .min(8)
+            .min(packages.len());
+        let results: SnapshotResults = Mutex::new((0..packages.len()).map(|_| None).collect());
+        let next = AtomicUsize::new(0);
+
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(name) = packages.get(index) else {
+                        break;
+                    };
+                    let result = read_snapshot_entry(local_db_dir, name, include_groups);
+                    if let Ok(mut slots) = results.lock() {
+                        slots[index] = Some(result);
+                    }
+                });
+            }
+        });
+
+        let results = results
+            .into_inner()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for result in results {
+            match result {
+                Some(Ok(Some(entry))) => {
+                    snapshot.versions.insert(entry.name.clone(), entry.version);
+                    snapshot.depends.insert(entry.name.clone(), entry.depends);
+                    snapshot.provides.insert(entry.name.clone(), entry.provides);
+                    if include_groups {
+                        snapshot.groups.insert(entry.name.clone(), entry.groups);
+                    }
+                    snapshot.reasons.insert(entry.name, entry.reason);
                 }
-            };
-            if version.is_empty() {
-                continue;
+                Some(Ok(None)) => {}
+                Some(Err(err)) => anyhow::bail!(err),
+                None => anyhow::bail!("snapshot worker did not report a result"),
             }
-
-            let depends = local_db::read_depends(local_db_dir, &name)?.unwrap_or_default();
-            let provides = local_db::read_provides(local_db_dir, &name)?;
-            let groups = if include_groups {
-                local_db::read_groups(local_db_dir, &name)?
-            } else {
-                Vec::new()
-            };
-            let reason = InstallReason::read(local_db_dir, &name);
-
-            snapshot.versions.insert(name.clone(), version);
-            snapshot.depends.insert(name.clone(), depends);
-            snapshot.provides.insert(name.clone(), provides);
-            if include_groups {
-                snapshot.groups.insert(name.clone(), groups);
-            }
-            snapshot.reasons.insert(name, reason);
         }
 
         Ok(snapshot)

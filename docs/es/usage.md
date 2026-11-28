@@ -281,6 +281,7 @@ gpg_dir = "/etc/xpm/gnupg"
 sig_level = "required"
 database_sig_level = "optional"
 parallel_downloads = 5
+# parallel_upgrade_extract = true
 
 [[repo]]
 name = "x"

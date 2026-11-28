@@ -46,6 +46,7 @@ impl XpmConfig {
             database_sig_level: Some(database_level),
             color: matches!(pacman.options.color, crate::pacman_conf::ColorMode::Always),
             parallel_downloads: pacman.options.parallel_downloads.max(1),
+            parallel_upgrade_extract: false,
             check_space: pacman.options.check_space,
             alpm_hooks: true,
             shell_integration: false,

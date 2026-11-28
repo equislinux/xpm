@@ -1,6 +1,111 @@
 //! Signature and checksum verification for remote artifacts.
 
+use serde::{Deserialize, Serialize};
+
 use super::*;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct VerifiedSignature {
+    package_sha256: String,
+    signature_sha256: String,
+    trust_store: String,
+    trust_store_len: u64,
+    trust_store_mtime_ns: u128,
+}
+
+fn verified_cache_path(sig_path: &Path) -> PathBuf {
+    let mut path = sig_path.as_os_str().to_os_string();
+    path.push(".verified");
+    PathBuf::from(path)
+}
+
+/// The actual file gpg reads: a pacman-style homedir keybox wins over the
+/// configured keyring file, matching `verify_file`'s selection logic.
+fn trust_store_path(keyring_path: &Path) -> PathBuf {
+    if let Some(dir) = keyring_path.parent() {
+        for candidate in ["pubring.kbx", "pubring.gpg"] {
+            let path = dir.join(candidate);
+            if path.is_file() {
+                return path;
+            }
+        }
+    }
+    keyring_path.to_path_buf()
+}
+
+fn trust_store_identity(keyring_path: &Path) -> Option<(String, u64, u128)> {
+    let path = trust_store_path(keyring_path);
+    let metadata = fs::metadata(&path).ok()?;
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    Some((
+        path.to_string_lossy().into_owned(),
+        metadata.len(),
+        modified_ns,
+    ))
+}
+
+fn verified_cache_matches(sig_path: &Path, artifact_path: &Path, keyring_path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(verified_cache_path(sig_path)) else {
+        return false;
+    };
+    let Ok(cache) = serde_json::from_str::<VerifiedSignature>(&text) else {
+        return false;
+    };
+    let Some((trust_store, trust_store_len, trust_store_mtime_ns)) =
+        trust_store_identity(keyring_path)
+    else {
+        return false;
+    };
+    if cache.trust_store != trust_store
+        || cache.trust_store_len != trust_store_len
+        || cache.trust_store_mtime_ns != trust_store_mtime_ns
+    {
+        return false;
+    }
+
+    let Ok(package_sha256) = sha256_hex_file(artifact_path) else {
+        return false;
+    };
+    let Ok(signature_sha256) = sha256_hex_file(sig_path) else {
+        return false;
+    };
+    package_sha256.eq_ignore_ascii_case(&cache.package_sha256)
+        && signature_sha256.eq_ignore_ascii_case(&cache.signature_sha256)
+}
+
+fn write_verified_cache(sig_path: &Path, artifact_path: &Path, keyring_path: &Path) {
+    let Some((trust_store, trust_store_len, trust_store_mtime_ns)) =
+        trust_store_identity(keyring_path)
+    else {
+        return;
+    };
+    let Ok(package_sha256) = sha256_hex_file(artifact_path) else {
+        return;
+    };
+    let Ok(signature_sha256) = sha256_hex_file(sig_path) else {
+        return;
+    };
+
+    let cache = VerifiedSignature {
+        package_sha256,
+        signature_sha256,
+        trust_store,
+        trust_store_len,
+        trust_store_mtime_ns,
+    };
+    if let Ok(text) = serde_json::to_string(&cache) {
+        let marker = verified_cache_path(sig_path);
+        let tmp = marker.with_extension("tmp");
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::rename(&tmp, &marker);
+        }
+    }
+}
 
 /// Try the detached signature from each candidate mirror until one verifies.
 /// A mirror can return a package while serving an empty/broken `.sig`.
@@ -27,9 +132,18 @@ pub fn verify_remote_signature_any(
     // normal mirror download below.
     let cached_sig = signature_cache_path(artifact_path);
     if cached_sig.is_file() {
+        if verified_cache_matches(&cached_sig, artifact_path, keyring_path) {
+            tracing::debug!(
+                artifact = %artifact_path.display(),
+                "using cached signature verification"
+            );
+            return Ok(());
+        }
+
         if let Ok(VerifyOutcome::Good { key_id }) =
             verify_file(artifact_path, &cached_sig, keyring_path)
         {
+            write_verified_cache(&cached_sig, artifact_path, keyring_path);
             tracing::debug!(
                 artifact = %artifact_path.display(),
                 key_id,
@@ -37,6 +151,7 @@ pub fn verify_remote_signature_any(
             );
             return Ok(());
         }
+        let _ = fs::remove_file(verified_cache_path(&cached_sig));
     }
 
     let mut last_error = None;
@@ -119,6 +234,7 @@ pub fn verify_remote_signature(
     let outcome = match verify_file(artifact_path, &sig_dest, keyring_path) {
         Ok(outcome) => outcome,
         Err(err) => {
+            let _ = fs::remove_file(verified_cache_path(&sig_dest));
             if sig_level == SigLevel::Required {
                 return Err(err);
             }
@@ -133,6 +249,7 @@ pub fn verify_remote_signature(
 
     match outcome {
         VerifyOutcome::Good { key_id } => {
+            write_verified_cache(&sig_dest, artifact_path, keyring_path);
             tracing::debug!(
                 artifact = %artifact_path.display(),
                 key_id,
@@ -140,15 +257,21 @@ pub fn verify_remote_signature(
             );
             Ok(())
         }
-        VerifyOutcome::UnknownKey => Err(XpmError::SignatureError(format!(
-            "signature for {} is valid but key is unknown",
-            artifact_path.display()
-        ))),
-        VerifyOutcome::Bad { reason } => Err(XpmError::SignatureError(format!(
-            "invalid signature for {}: {}",
-            artifact_path.display(),
-            reason
-        ))),
+        VerifyOutcome::UnknownKey => {
+            let _ = fs::remove_file(verified_cache_path(&sig_dest));
+            Err(XpmError::SignatureError(format!(
+                "signature for {} is valid but key is unknown",
+                artifact_path.display()
+            )))
+        }
+        VerifyOutcome::Bad { reason } => {
+            let _ = fs::remove_file(verified_cache_path(&sig_dest));
+            Err(XpmError::SignatureError(format!(
+                "invalid signature for {}: {}",
+                artifact_path.display(),
+                reason
+            )))
+        }
     }
 }
 
@@ -195,5 +318,38 @@ pub fn verify_sha256(path: &Path, expected_hex: &str) -> XpmResult<()> {
             expected,
             actual
         )))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn verified_cache_matches_only_unchanged_inputs() {
+        let tmp = TempDir::new().expect("tmp");
+        let artifact = tmp.path().join("package");
+        let sig = tmp.path().join("package.sig");
+        let keyring = tmp.path().join("trustedkeys.gpg");
+        fs::write(&artifact, b"package").expect("artifact");
+        fs::write(&sig, b"signature").expect("signature");
+        fs::write(&keyring, b"keyring-v1").expect("keyring");
+
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
+        write_verified_cache(&sig, &artifact, &keyring);
+        assert!(verified_cache_matches(&sig, &artifact, &keyring));
+
+        fs::write(&artifact, b"changed").expect("artifact");
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
+
+        fs::write(&artifact, b"package").expect("artifact");
+        write_verified_cache(&sig, &artifact, &keyring);
+        fs::write(&sig, b"other-signature").expect("signature");
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
+
+        fs::write(&sig, b"signature").expect("signature");
+        write_verified_cache(&sig, &artifact, &keyring);
+        fs::write(&keyring, b"keyring-v2-changed").expect("keyring");
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
     }
 }

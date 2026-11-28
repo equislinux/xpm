@@ -72,6 +72,10 @@ pub struct HookContext {
     /// must not delete a file that another target is taking over (for example
     /// a library moving from `openssl` to `openssl-3`).
     pub transaction_paths: Option<Arc<HashSet<String>>>,
+    /// True when this operation runs inside a parallel extraction batch.
+    /// Sibling workers may create directories concurrently, so destructive
+    /// empty-directory pruning is disabled.
+    pub parallel_extraction: bool,
 }
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq)]

@@ -40,6 +40,7 @@ impl Transaction {
                 scriptlet_mode: self.scriptlet_mode,
                 metadata: self.metadata_cache.get(pkg_file).cloned(),
                 transaction_paths: self.transaction_paths.clone(),
+                parallel_extraction: false,
                 reason,
                 origin: origin.map(str::to_string),
             };
@@ -76,6 +77,7 @@ impl Transaction {
                 scriptlet_mode: self.scriptlet_mode,
                 metadata: None,
                 transaction_paths: self.transaction_paths.clone(),
+                parallel_extraction: false,
                 reason: InstallReason::Explicit,
                 origin: None,
             };
@@ -122,6 +124,7 @@ impl Transaction {
                 scriptlet_mode: self.scriptlet_mode,
                 metadata: self.metadata_cache.get(new_pkg_file).cloned(),
                 transaction_paths: self.transaction_paths.clone(),
+                parallel_extraction: false,
                 reason,
                 origin: origin.map(str::to_string),
             };

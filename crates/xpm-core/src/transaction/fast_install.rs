@@ -1,4 +1,4 @@
-//! Parallel extraction helpers for pure installs.
+//! Parallel extraction helpers for safe installs and upgrades.
 
 use super::*;
 
@@ -16,60 +16,90 @@ pub(super) fn extraction_workers(batch_len: usize) -> usize {
         .max(1)
 }
 
-pub(super) fn run_fast_install(
+pub(super) fn run_parallel_operation(
     tx: &Transaction,
     hooks: &HookChain,
     op: &TransactionOp,
     metadata: &Arc<PackageMetadata>,
 ) -> XpmResult<()> {
-    run_fast_install_parts(
+    run_parallel_operation_parts(
         hooks,
         &tx.root_dir,
         &tx.local_db_dir,
         tx.save_configs,
         tx.scriptlet_mode,
+        tx.transaction_paths.clone(),
         op,
         metadata,
     )
 }
 
-pub(super) fn run_fast_install_parts(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_parallel_operation_parts(
     hooks: &HookChain,
     root_dir: &Path,
     local_db_dir: &Path,
     save_configs: bool,
     scriptlet_mode: ScriptletMode,
+    transaction_paths: Option<Arc<std::collections::HashSet<String>>>,
     op: &TransactionOp,
     metadata: &Arc<PackageMetadata>,
 ) -> XpmResult<()> {
-    let TransactionOp::Install {
-        pkg_name,
-        pkg_version,
-        pkg_file,
-        reason,
-        origin,
-        ..
-    } = op
-    else {
-        return Err(XpmError::Transaction(
-            "parallel batch contains a non-install operation".to_string(),
-        ));
-    };
-    let context = HookContext {
-        operation_type: OperationType::Install,
-        pkg_name: pkg_name.clone(),
-        pkg_version: pkg_version.clone(),
-        old_version: None,
-        pkg_file: Some(pkg_file.clone()),
-        root_dir: root_dir.to_path_buf(),
-        local_db_dir: local_db_dir.to_path_buf(),
-        save_configs,
-        shell_integration: false,
-        scriptlet_mode,
-        metadata: Some(metadata.clone()),
-        transaction_paths: None,
-        reason: *reason,
-        origin: origin.clone(),
+    let context = match op {
+        TransactionOp::Install {
+            pkg_name,
+            pkg_version,
+            pkg_file,
+            reason,
+            origin,
+            ..
+        } => HookContext {
+            operation_type: OperationType::Install,
+            pkg_name: pkg_name.clone(),
+            pkg_version: pkg_version.clone(),
+            old_version: None,
+            pkg_file: Some(pkg_file.clone()),
+            root_dir: root_dir.to_path_buf(),
+            local_db_dir: local_db_dir.to_path_buf(),
+            save_configs,
+            shell_integration: false,
+            scriptlet_mode,
+            metadata: Some(metadata.clone()),
+            transaction_paths: transaction_paths.clone(),
+            parallel_extraction: true,
+            reason: *reason,
+            origin: origin.clone(),
+        },
+        TransactionOp::Upgrade {
+            pkg_name,
+            old_version,
+            new_version,
+            new_pkg_file,
+            reason,
+            origin,
+            ..
+        } => HookContext {
+            operation_type: OperationType::Upgrade,
+            pkg_name: pkg_name.clone(),
+            pkg_version: new_version.clone(),
+            old_version: Some(old_version.clone()),
+            pkg_file: Some(new_pkg_file.clone()),
+            root_dir: root_dir.to_path_buf(),
+            local_db_dir: local_db_dir.to_path_buf(),
+            save_configs,
+            shell_integration: false,
+            scriptlet_mode,
+            metadata: Some(metadata.clone()),
+            transaction_paths: transaction_paths.clone(),
+            parallel_extraction: true,
+            reason: *reason,
+            origin: origin.clone(),
+        },
+        TransactionOp::Remove { .. } => {
+            return Err(XpmError::Transaction(
+                "parallel batch contains a remove operation".to_string(),
+            ));
+        }
     };
     hooks.run(&context)
 }

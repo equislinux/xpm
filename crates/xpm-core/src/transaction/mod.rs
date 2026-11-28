@@ -32,7 +32,8 @@ pub use lock::FileLock;
 pub use op::{TransactionOp, TransactionState};
 
 use fast_install::{
-    extraction_workers, print_operation_progress, run_fast_install, run_fast_install_parts,
+    extraction_workers, print_operation_progress, run_parallel_operation,
+    run_parallel_operation_parts,
 };
 
 /// A package management transaction with plan, prepare, and commit phases.
@@ -48,6 +49,7 @@ pub struct Transaction {
     shell_integration: bool,
     save_configs: bool,
     scriptlet_mode: ScriptletMode,
+    parallel_upgrade_extract: bool,
     metadata_cache: std::collections::HashMap<PathBuf, Arc<PackageMetadata>>,
     transaction_paths: Option<Arc<std::collections::HashSet<String>>>,
 }
@@ -78,6 +80,7 @@ impl Transaction {
             shell_integration: false,
             save_configs: true,
             scriptlet_mode: ScriptletMode::Auto,
+            parallel_upgrade_extract: false,
             metadata_cache: std::collections::HashMap::new(),
             transaction_paths: None,
         })
@@ -101,6 +104,11 @@ impl Transaction {
 
     pub fn set_scriptlet_mode(&mut self, mode: ScriptletMode) {
         self.scriptlet_mode = mode;
+    }
+
+    /// Opt in to parallel extraction of safe upgrades (default `false`).
+    pub fn set_parallel_upgrade_extract(&mut self, enabled: bool) {
+        self.parallel_upgrade_extract = enabled;
     }
 
     /// Register the file paths shipped by every target in this transaction.

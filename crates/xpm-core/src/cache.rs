@@ -145,6 +145,8 @@ pub fn clean_cache(
         if signature.is_file() {
             let _ = fs::remove_file(&signature);
         }
+        let verified = PathBuf::from(format!("{}.sig.verified", path.display()));
+        let _ = fs::remove_file(verified);
         report.bytes_freed += size;
         report.removed.push(path);
     }

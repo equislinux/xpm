@@ -22,6 +22,7 @@ pub(super) fn run(
         config.options.shell_integration && config.options.root_dir != Path::new("/"),
     );
     tx.set_scriptlet_mode(config.options.scriptlet_mode);
+    tx.set_parallel_upgrade_extract(config.options.parallel_upgrade_extract);
 
     let mut journal_pkgs = Vec::new();
     let mut removed_names: Vec<String> = Vec::new();
