@@ -36,9 +36,7 @@ All notable changes to this project are documented in this file.
   mirrors forces a full download instead of reusing another mirror's ETag.
 - A `.db` update marks `.files` as stale, and file queries refresh it
   automatically before answering.
-- Package metadata is now staged before an upgrade replaces files, so a
-  staging failure preserves the previous payload and recorded version.
-  Regression test and fix contributed by Dex_CS (PR #93).
+- 2026-11-28: fixed upgrade metadata staging so a failed write preserves the previous payload and recorded version (Dex_CS, PR #93).
 - Package metadata is written atomically inside the transaction and interrupted
   (`running`) journals are reconciled from the package cache on the next run.
 - Upgrade reverse-dependency checks only cover packages affected by the
