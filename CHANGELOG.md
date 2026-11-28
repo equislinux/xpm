@@ -36,26 +36,13 @@ All notable changes to this project are documented in this file.
   mirrors forces a full download instead of reusing another mirror's ETag.
 - A `.db` update marks `.files` as stale, and file queries refresh it
   automatically before answering.
-
-### Documentation
-
-- Added `ACKNOWLEDGMENTS.md` and a project attribution appendix to `LICENSE`.
-
-### Validation
-
-- `scripts/ci-local.sh`, `cargo test --workspace` (503 tests), clippy, release
-  build and local install/upgrade sandboxes pass.
-
-## [2026-11-27]
-
-### Fixed
-
-- Package metadata is now written atomically inside the transaction and
-  interrupted (`running`) journals are reconciled from the package cache on
-  the next run; upgrade reverse-dependency checks only cover packages affected
-  by the transaction.
-
-## [0.1.1] - 2026-11-26
+- Package metadata is now staged before an upgrade replaces files, so a
+  staging failure preserves the previous payload and recorded version.
+  Regression test and fix contributed by Dex_CS (PR #93).
+- Package metadata is written atomically inside the transaction and interrupted
+  (`running`) journals are reconciled from the package cache on the next run.
+- Upgrade reverse-dependency checks only cover packages affected by the
+  transaction.
 
 ### Changed
 
@@ -72,7 +59,8 @@ All notable changes to this project are documented in this file.
   `alpm_hooks/`, `pacman_conf/`, `depcheck/`, `conflict/`, `resolver/plan/`,
   `repo_sync/`, `repo_db/`, `local_db/`, `config/`, `check/`, `query/`,
   `journal/`, `replace/` and `package/reader/`.
-- Split `xpm-makepkg` chroot handling into `chroot/{template,clone,prepare,mounts,run,cleanup,util}`.
+- Split `xpm-makepkg` chroot handling into
+  `chroot/{template,clone,prepare,mounts,run,cleanup,util}`.
 - Split `xpm-progress` into `render`, `settings`, `parallel`, `operation` and
   `phase` modules.
 - Moved inline unit tests into `tests.rs`/`tests/` next to the module they
@@ -95,6 +83,7 @@ All notable changes to this project are documented in this file.
 
 ### Documentation
 
+- Added `ACKNOWLEDGMENTS.md` and a project attribution appendix to `LICENSE`.
 - Updated `docs/en/architecture.md`, `docs/en/usage.md`,
   `docs/en/overview-and-status.md` and `docs/GENERATIONS.md` to match the new
   layout.
@@ -104,7 +93,7 @@ All notable changes to this project are documented in this file.
 
 ### Validation
 
-- `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test --workspace` (486 tests) and `scripts/ci-local.sh` pass.
-- No functional changes are intended; this branch is a structural
-  modularization only.
+- `scripts/ci-local.sh`, `cargo test --workspace` (504 tests), clippy, release
+  build and local install/upgrade sandboxes pass.
+- The structural refactor was validated with 486 tests at the time and
+  introduced no functional changes.
