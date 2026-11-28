@@ -215,6 +215,7 @@ pub(super) fn verify_signatures_parallel(
         dest: PathBuf,
         sig_urls: Vec<String>,
         sig_level: SigLevel,
+        sha256: Option<String>,
     }
 
     let mut jobs = Vec::new();
@@ -244,6 +245,11 @@ pub(super) fn verify_signatures_parallel(
             dest,
             sig_urls,
             sig_level,
+            sha256: entry
+                .sha256sum
+                .as_deref()
+                .filter(|sum| !sum.trim().is_empty())
+                .map(str::to_string),
         });
     }
 
@@ -275,6 +281,7 @@ pub(super) fn verify_signatures_parallel(
                     job.sig_level,
                     keyring_path,
                     1,
+                    job.sha256.as_deref(),
                 )
                 .map_err(|err| err.to_string());
                 verify_progress.advance();

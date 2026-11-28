@@ -242,6 +242,7 @@ struct MirrorState {
     db_etag: String,
     files: Vec<u8>,
     files_etag: String,
+    serve_db: bool,
     serve_files: bool,
 }
 
@@ -266,6 +267,7 @@ impl HttpMirror {
             db_etag: "\"db-v1\"".to_string(),
             files: b"files-v1".to_vec(),
             files_etag: "\"files-v1\"".to_string(),
+            serve_db: true,
             serve_files: true,
         }));
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -301,7 +303,11 @@ impl HttpMirror {
 
                 let state = server_state.lock().expect("state");
                 let (body, etag) = if path.ends_with("/core.db") || path == "/core.db" {
-                    (Some(state.db.clone()), Some(state.db_etag.clone()))
+                    if state.serve_db {
+                        (Some(state.db.clone()), Some(state.db_etag.clone()))
+                    } else {
+                        (None, None)
+                    }
                 } else if path.ends_with("/core.files") || path == "/core.files" {
                     if state.serve_files {
                         (Some(state.files.clone()), Some(state.files_etag.clone()))
@@ -356,6 +362,10 @@ impl HttpMirror {
         let mut state = self.state.lock().expect("state");
         state.files = body.to_vec();
         state.files_etag = etag.to_string();
+    }
+
+    fn set_serve_db(&self, serve: bool) {
+        self.state.lock().expect("state").serve_db = serve;
     }
 
     fn set_serve_files(&self, serve: bool) {
@@ -681,5 +691,64 @@ fn sync_marks_files_dirty_and_forces_a_refresh() {
     assert_eq!(
         std::fs::read_to_string(sync.join("core.files")).expect("files"),
         "files-v2"
+    );
+}
+#[test]
+fn files_are_not_published_when_the_database_fails() {
+    let mirror = HttpMirror::start();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+    let repo = http_repo(&mirror);
+
+    sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("first sync");
+    let original_files = std::fs::read(sync.join("core.files")).expect("files");
+
+    mirror.set_serve_db(false);
+    mirror.set_files(b"files-v2", "\"files-v2\"");
+    let error = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect_err("db failure must fail the sync");
+    assert!(error.to_string().contains("404"), "{error}");
+    assert_eq!(
+        std::fs::read(sync.join("core.files")).expect("files"),
+        original_files,
+        "a failed .db must not publish the parallel .files download"
+    );
+    assert!(files_database_dirty(&sync, "core"));
+
+    mirror.set_serve_db(true);
+    let recovered = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("recovery sync");
+    assert!(recovered.files_downloaded);
+    assert!(!files_database_dirty(&sync, "core"));
+    assert_eq!(
+        std::fs::read(sync.join("core.files")).expect("files"),
+        b"files-v2"
     );
 }

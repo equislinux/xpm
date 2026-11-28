@@ -59,12 +59,25 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
         config.options.sig_level,
         config.options.parallel_downloads,
     )?;
-    let metadata = read_metadata_parallel(
-        &resolved,
+    let mut metadata_by_index: Vec<Option<Arc<PackageMetadata>>> = vec![None; resolved.len()];
+    let mut metadata_plan = Vec::new();
+    let mut metadata_indices = Vec::new();
+    for (index, item) in resolved.iter().enumerate() {
+        let signature_failed = matches!(verification.get(index), Some(Some(Err(_))));
+        if !signature_failed {
+            metadata_plan.push(item.clone());
+            metadata_indices.push(index);
+        }
+    }
+    let parsed = read_metadata_parallel(
+        &metadata_plan,
         &arch,
         cache_dir,
         config.options.parallel_downloads,
     )?;
+    for (metadata, index) in parsed.into_iter().zip(metadata_indices) {
+        metadata_by_index[index] = Some(metadata);
+    }
 
     let mut journal_pkgs = Vec::new();
 
@@ -83,7 +96,7 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
                 repo.name
             )
         })?;
-        let mut metadata = metadata[index].clone();
+        let mut metadata = metadata_by_index[index].clone();
 
         // A cached package only reaches this point after its SHA-256 matched
         // the repository metadata. If its cached signature is stale/corrupt,
@@ -111,18 +124,26 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
                 .collect();
             sig_urls.retain(|url| url != &format!("{mirror}.sig"));
             sig_urls.insert(0, format!("{mirror}.sig"));
-            verify_remote_signature_any(&dest, &sig_urls, sig_level, &keyring_path, 1)
-                .with_context(|| {
-                    format!(
-                        "signature verification failed for '{}' from repo '{}' after re-download",
-                        entry.name, repo.name
-                    )
-                })?;
-            metadata = Arc::new(
-                read_metadata(&dest)
-                    .with_context(|| format!("failed to read metadata from {}", dest.display()))?,
-            );
+            verify_remote_signature_any(
+                &dest,
+                &sig_urls,
+                sig_level,
+                &keyring_path,
+                1,
+                entry.sha256sum.as_deref(),
+            )
+            .with_context(|| {
+                format!(
+                    "signature verification failed for '{}' from repo '{}' after re-download",
+                    entry.name, repo.name
+                )
+            })?;
+            metadata = Some(Arc::new(read_metadata(&dest).with_context(|| {
+                format!("failed to read metadata from {}", dest.display())
+            })?));
         }
+        let metadata =
+            metadata.ok_or_else(|| anyhow::anyhow!("missing metadata for {}", dest.display()))?;
 
         tx.cache_package_metadata(dest.clone(), metadata.clone());
         target_manifests.push(target_manifest(&local_db_dir, &entry.name, &metadata)?);

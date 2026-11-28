@@ -85,11 +85,33 @@ fn write_metadata(metadata_path: &Path, outcome: &DownloadOutcome, mirror: &str,
     }
 }
 
-fn join_bool(result: thread::Result<XpmResult<bool>>) -> XpmResult<bool> {
+struct PreparedMetadata {
+    downloaded: bool,
+    outcome: DownloadOutcome,
+    digest: Option<String>,
+}
+
+fn join_prepared(
+    result: thread::Result<XpmResult<PreparedMetadata>>,
+) -> XpmResult<PreparedMetadata> {
     match result {
         Ok(result) => result,
         Err(_) => Err(XpmError::Other("sync worker thread panicked".to_string())),
     }
+}
+
+fn publish_prepared(
+    prepared: &PreparedMetadata,
+    temp: &Path,
+    dest: &Path,
+    meta: &Path,
+    mirror: &str,
+) -> XpmResult<()> {
+    if let Some(digest) = &prepared.digest {
+        fs::rename(temp, dest)?;
+        write_metadata(meta, &prepared.outcome, mirror, digest);
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -105,7 +127,7 @@ fn download_metadata(
     keyring_path: &Path,
     force: bool,
     show_progress: bool,
-) -> XpmResult<bool> {
+) -> XpmResult<PreparedMetadata> {
     let cached = if force {
         None
     } else {
@@ -138,7 +160,11 @@ fn download_metadata(
                 .unwrap_or(false)
         });
         if local_valid {
-            return Ok(false);
+            return Ok(PreparedMetadata {
+                downloaded: false,
+                outcome,
+                digest: None,
+            });
         }
 
         tracing::warn!(
@@ -184,12 +210,11 @@ fn download_metadata(
         }
     };
 
-    if let Err(err) = fs::rename(temp, dest) {
-        let _ = fs::remove_file(temp);
-        return Err(err.into());
-    }
-    write_metadata(meta, &outcome, mirror, &digest);
-    Ok(true)
+    Ok(PreparedMetadata {
+        downloaded: true,
+        outcome,
+        digest: Some(digest),
+    })
 }
 
 pub fn sync_repo_databases(
@@ -279,13 +304,13 @@ pub fn sync_repo_databases_with_options(
             (db_handle.join(), files_handle.map(|handle| handle.join()))
         });
 
-        let db_downloaded = match join_bool(db_result) {
-            Ok(downloaded) => downloaded,
+        let db_prepared = match join_prepared(db_result) {
+            Ok(prepared) => prepared,
             Err(err) => {
                 let _ = fs::remove_file(&db_temp);
                 if options.need_files {
                     let _ = fs::remove_file(&files_temp);
-                    // The .files thread may have published a file from this
+                    // The .files thread may have prepared a file from this
                     // mirror before the .db failed. Force a refresh from the
                     // mirror that eventually succeeds.
                     mark_files_dirty(sync_dir, &repo.name);
@@ -294,6 +319,7 @@ pub fn sync_repo_databases_with_options(
                 continue;
             }
         };
+        let db_downloaded = db_prepared.downloaded;
 
         if !db_downloaded && !db_dest.is_file() {
             let _ = fs::remove_file(&db_temp);
@@ -307,14 +333,40 @@ pub fn sync_repo_databases_with_options(
             continue;
         }
 
+        if db_downloaded {
+            if let Err(err) = publish_prepared(&db_prepared, &db_temp, &db_dest, &db_meta, base) {
+                let _ = fs::remove_file(&db_temp);
+                if options.need_files {
+                    let _ = fs::remove_file(&files_temp);
+                    mark_files_dirty(sync_dir, &repo.name);
+                }
+                last_error = Some(err);
+                continue;
+            }
+        }
+
         let mut files_downloaded = false;
         let mut files_error: Option<XpmError> = None;
 
         if options.need_files {
+            let mut files_prepared = None;
             if let Some(result) = files_result {
-                match join_bool(result) {
-                    Ok(downloaded) => files_downloaded = downloaded,
+                match join_prepared(result) {
+                    Ok(prepared) => files_prepared = Some(prepared),
                     Err(err) => files_error = Some(err),
+                }
+            }
+
+            // Publish the file database only after the .db is valid.
+            if let Some(prepared) = files_prepared.take() {
+                if prepared.downloaded {
+                    match publish_prepared(&prepared, &files_temp, &files_dest, &files_meta, base) {
+                        Ok(()) => files_downloaded = true,
+                        Err(err) => {
+                            let _ = fs::remove_file(&files_temp);
+                            files_error = Some(err);
+                        }
+                    }
                 }
             }
 
@@ -336,11 +388,25 @@ pub fn sync_repo_databases_with_options(
                     true,
                     false,
                 ) {
-                    Ok(true) => {
-                        files_downloaded = true;
-                        files_error = None;
+                    Ok(prepared) if prepared.downloaded => {
+                        match publish_prepared(
+                            &prepared,
+                            &files_temp,
+                            &files_dest,
+                            &files_meta,
+                            base,
+                        ) {
+                            Ok(()) => {
+                                files_downloaded = true;
+                                files_error = None;
+                            }
+                            Err(err) => {
+                                let _ = fs::remove_file(&files_temp);
+                                files_error = Some(err);
+                            }
+                        }
                     }
-                    Ok(false) => {
+                    Ok(_) => {
                         files_error = Some(XpmError::Database(format!(
                             "mirror '{}' returned not-modified while refreshing .files",
                             base

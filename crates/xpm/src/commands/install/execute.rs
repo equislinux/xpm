@@ -53,12 +53,15 @@ pub(super) fn run(
     )?;
 
     // Parse remote package metadata in parallel. Items skipped by --needed do
-    // not have a mirror entry and are not parsed here.
+    // not have a mirror entry. Items whose signature failed are not parsed
+    // either: the signature error must win over a possible corrupt-package
+    // metadata error.
     let mut remote_metadata: Vec<Option<Arc<PackageMetadata>>> = vec![None; plan.resolved.len()];
     let mut metadata_plan = Vec::new();
     let mut metadata_indices = Vec::new();
     for (index, item) in plan.resolved.iter().enumerate() {
-        if mirrors[index].is_some() {
+        let signature_failed = matches!(verification.get(index), Some(Some(Err(_))));
+        if mirrors[index].is_some() && !signature_failed {
             metadata_plan.push(item.clone());
             metadata_indices.push(index);
         }

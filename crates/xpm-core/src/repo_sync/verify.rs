@@ -49,7 +49,12 @@ fn trust_store_identity(keyring_path: &Path) -> Option<(String, u64, u128)> {
     ))
 }
 
-fn verified_cache_matches(sig_path: &Path, artifact_path: &Path, keyring_path: &Path) -> bool {
+fn verified_cache_matches(
+    sig_path: &Path,
+    artifact_path: &Path,
+    keyring_path: &Path,
+    expected_package_sha256: Option<&str>,
+) -> bool {
     let Ok(text) = fs::read_to_string(verified_cache_path(sig_path)) else {
         return false;
     };
@@ -68,8 +73,13 @@ fn verified_cache_matches(sig_path: &Path, artifact_path: &Path, keyring_path: &
         return false;
     }
 
-    let Ok(package_sha256) = sha256_hex_file(artifact_path) else {
-        return false;
+    let expected_package_sha256 = expected_package_sha256.filter(|value| !value.trim().is_empty());
+    let package_sha256 = match expected_package_sha256 {
+        Some(sha256) => sha256.to_string(),
+        None => match sha256_hex_file(artifact_path) {
+            Ok(sha256) => sha256,
+            Err(_) => return false,
+        },
     };
     let Ok(signature_sha256) = sha256_hex_file(sig_path) else {
         return false;
@@ -78,14 +88,24 @@ fn verified_cache_matches(sig_path: &Path, artifact_path: &Path, keyring_path: &
         && signature_sha256.eq_ignore_ascii_case(&cache.signature_sha256)
 }
 
-fn write_verified_cache(sig_path: &Path, artifact_path: &Path, keyring_path: &Path) {
+fn write_verified_cache(
+    sig_path: &Path,
+    artifact_path: &Path,
+    keyring_path: &Path,
+    expected_package_sha256: Option<&str>,
+) {
     let Some((trust_store, trust_store_len, trust_store_mtime_ns)) =
         trust_store_identity(keyring_path)
     else {
         return;
     };
-    let Ok(package_sha256) = sha256_hex_file(artifact_path) else {
-        return;
+    let expected_package_sha256 = expected_package_sha256.filter(|value| !value.trim().is_empty());
+    let package_sha256 = match expected_package_sha256 {
+        Some(sha256) => sha256.to_string(),
+        None => match sha256_hex_file(artifact_path) {
+            Ok(sha256) => sha256,
+            Err(_) => return,
+        },
     };
     let Ok(signature_sha256) = sha256_hex_file(sig_path) else {
         return;
@@ -115,6 +135,7 @@ pub fn verify_remote_signature_any(
     sig_level: SigLevel,
     keyring_path: &Path,
     retries: u32,
+    expected_package_sha256: Option<&str>,
 ) -> XpmResult<()> {
     if sig_level == SigLevel::Never || sig_urls.is_empty() {
         return verify_remote_signature(
@@ -132,7 +153,12 @@ pub fn verify_remote_signature_any(
     // normal mirror download below.
     let cached_sig = signature_cache_path(artifact_path);
     if cached_sig.is_file() {
-        if verified_cache_matches(&cached_sig, artifact_path, keyring_path) {
+        if verified_cache_matches(
+            &cached_sig,
+            artifact_path,
+            keyring_path,
+            expected_package_sha256,
+        ) {
             tracing::debug!(
                 artifact = %artifact_path.display(),
                 "using cached signature verification"
@@ -143,7 +169,12 @@ pub fn verify_remote_signature_any(
         if let Ok(VerifyOutcome::Good { key_id }) =
             verify_file(artifact_path, &cached_sig, keyring_path)
         {
-            write_verified_cache(&cached_sig, artifact_path, keyring_path);
+            write_verified_cache(
+                &cached_sig,
+                artifact_path,
+                keyring_path,
+                expected_package_sha256,
+            );
             tracing::debug!(
                 artifact = %artifact_path.display(),
                 key_id,
@@ -169,7 +200,16 @@ pub fn verify_remote_signature_any(
             keyring_path,
             retries.min(1),
         ) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                let sig_path = signature_cache_path(artifact_path);
+                write_verified_cache(
+                    &sig_path,
+                    artifact_path,
+                    keyring_path,
+                    expected_package_sha256,
+                );
+                return Ok(());
+            }
             Err(err) => {
                 tracing::warn!(
                     artifact = %artifact_path.display(),
@@ -249,7 +289,6 @@ pub fn verify_remote_signature(
 
     match outcome {
         VerifyOutcome::Good { key_id } => {
-            write_verified_cache(&sig_dest, artifact_path, keyring_path);
             tracing::debug!(
                 artifact = %artifact_path.display(),
                 key_id,
@@ -335,21 +374,21 @@ mod tests {
         fs::write(&sig, b"signature").expect("signature");
         fs::write(&keyring, b"keyring-v1").expect("keyring");
 
-        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
-        write_verified_cache(&sig, &artifact, &keyring);
-        assert!(verified_cache_matches(&sig, &artifact, &keyring));
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring, None));
+        write_verified_cache(&sig, &artifact, &keyring, None);
+        assert!(verified_cache_matches(&sig, &artifact, &keyring, None));
 
         fs::write(&artifact, b"changed").expect("artifact");
-        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring, None));
 
         fs::write(&artifact, b"package").expect("artifact");
-        write_verified_cache(&sig, &artifact, &keyring);
+        write_verified_cache(&sig, &artifact, &keyring, None);
         fs::write(&sig, b"other-signature").expect("signature");
-        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring, None));
 
         fs::write(&sig, b"signature").expect("signature");
-        write_verified_cache(&sig, &artifact, &keyring);
+        write_verified_cache(&sig, &artifact, &keyring, None);
         fs::write(&keyring, b"keyring-v2-changed").expect("keyring");
-        assert!(!verified_cache_matches(&sig, &artifact, &keyring));
+        assert!(!verified_cache_matches(&sig, &artifact, &keyring, None));
     }
 }

@@ -39,7 +39,8 @@ parallel_downloads = 10
 
 # Opt-in: extract safe upgrades in parallel. Packages with .INSTALL
 # scriptlets (unless scriptlets are skipped) or configuration backups stay
-# sequential. Default: false.
+# sequential. Shared directories keep the last extracted mode/ownership, and
+# empty directories are not pruned while this is enabled. Default: false.
 # parallel_upgrade_extract = false
 
 # Check available disk space before installing

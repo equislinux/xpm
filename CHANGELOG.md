@@ -24,7 +24,9 @@ All notable changes to this project are documented in this file.
   scriptlets and no configuration backups) while keeping the sequential path
   for anything else.
 - Successful signature verifications are cached per package/signature/keyring
-  identity, avoiding repeated `gpg` processes for unchanged artifacts.
+  identity, avoiding repeated `gpg` processes for unchanged artifacts. The
+  package SHA-256 already checked by the prefetch is reused instead of hashing
+  the package again.
 - Package resolution and file-conflict detection use indexes instead of
   repeated linear scans, and upgrades read the local database once per phase.
 
@@ -36,6 +38,10 @@ All notable changes to this project are documented in this file.
   mirrors forces a full download instead of reusing another mirror's ETag.
 - A `.db` update marks `.files` as stale, and file queries refresh it
   automatically before answering.
+- A parallel `.files` download is published only after the matching `.db` is
+  valid; a failed `.db` leaves the previous file list untouched.
+- An invalid package signature is reported before package metadata is parsed,
+  so a corrupt archive cannot mask the signature error.
 - 2026-11-28: fixed upgrade metadata staging so a failed write preserves the previous payload and recorded version (Dex_CS, PR #93).
 - Package metadata is written atomically inside the transaction and interrupted
   (`running`) journals are reconciled from the package cache on the next run.
@@ -91,7 +97,7 @@ All notable changes to this project are documented in this file.
 
 ### Validation
 
-- `scripts/ci-local.sh`, `cargo test --workspace` (504 tests), clippy, release
+- `scripts/ci-local.sh`, `cargo test --workspace` (506 tests), clippy, release
   build and local install/upgrade sandboxes pass.
 - The structural refactor was validated with 486 tests at the time and
   introduced no functional changes.
