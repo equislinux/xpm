@@ -336,13 +336,13 @@ fn e2e_multiple_installs() {
     assert_eq!(tx.state(), TransactionState::Committed);
 }
 
-fn make_named_package(dir: &Path, name: &str, content: &[u8]) -> PathBuf {
-    let pkg_path = dir.join(format!("{name}-1.0-1-x86_64.xp"));
+fn make_named_package(dir: &Path, name: &str, version: &str, content: &[u8]) -> PathBuf {
+    let pkg_path = dir.join(format!("{name}-{version}-x86_64.xp"));
     let mut raw_tar = Vec::new();
     {
         let mut builder = tar::Builder::new(&mut raw_tar);
         let pkginfo = format!(
-            "pkgname = {name}\npkgver = 1.0-1\npkgdesc = {name}\narch = x86_64\nsize = {}\n",
+            "pkgname = {name}\npkgver = {version}\npkgdesc = {name}\narch = x86_64\nsize = {}\n",
             content.len()
         );
         let mut header = tar::Header::new_gnu();
@@ -369,6 +369,51 @@ fn make_named_package(dir: &Path, name: &str, content: &[u8]) -> PathBuf {
 }
 
 #[test]
+fn failed_upgrade_keeps_payload_and_version_consistent() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+    let old_package = make_named_package(&cache_dir, "demo", "1.0-1", b"old payload");
+    let new_package = make_named_package(&cache_dir, "demo", "2.0-1", b"new payload");
+    let payload = root.join("usr/bin/demo");
+    let version = local_db.join("demo/version");
+
+    {
+        let mut tx = Transaction::new(root.clone(), local_db.clone()).expect("create install");
+        tx.set_hooks(HookChain::default());
+        tx.add_install("demo".into(), "1.0-1".into(), old_package)
+            .expect("add install");
+        tx.prepare().expect("prepare install");
+        tx.commit().expect("install old version");
+    }
+    assert_eq!(fs::read(&payload).expect("read old payload"), b"old payload");
+    assert_eq!(fs::read_to_string(&version).expect("read version"), "1.0-1");
+
+    let mut tx = Transaction::new(root, local_db.clone()).expect("create upgrade");
+    tx.set_hooks(HookChain::default());
+    tx.add_upgrade("demo".into(), "1.0-1".into(), "2.0-1".into(), new_package)
+        .expect("add upgrade");
+    tx.prepare().expect("prepare upgrade");
+
+    // Force the version write to fail without changing the installed record.
+    let staged_version = local_db
+        .join("demo")
+        .join(format!(".version.{}.tmp", std::process::id()));
+    fs::create_dir(staged_version).expect("block version staging");
+    let error = tx.commit().expect_err("upgrade must fail during registration");
+    assert!(error.to_string().contains("hook 'local-db' failed"), "{error}");
+    drop(tx);
+
+    let installed_version = fs::read_to_string(&version).expect("read version after failure");
+    let installed_payload = fs::read_to_string(&payload).expect("read payload after failure");
+    assert_eq!(
+        (installed_version.as_str(), installed_payload.as_str()),
+        ("1.0-1", "old payload"),
+        "a failed upgrade must preserve both the recorded version and the previous payload",
+    );
+}
+
+#[test]
 fn parallel_install_batch_extracts_every_package() {
     let (_tmp, root, local_db) = test_root();
     let cache_dir = root.join("var/cache/xpm");
@@ -378,7 +423,7 @@ fn parallel_install_batch_extracts_every_package() {
     let mut tx = Transaction::new(root.clone(), local_db.clone()).expect("create transaction");
     tx.set_hooks(HookChain::default());
     for name in packages {
-        let pkg = make_named_package(&cache_dir, name, name.as_bytes());
+        let pkg = make_named_package(&cache_dir, name, "1.0-1", name.as_bytes());
         let metadata = Arc::new(crate::package::read_metadata(&pkg).expect("metadata"));
         tx.cache_package_metadata(pkg.clone(), metadata);
         tx.add_install(name.to_string(), "1.0-1".to_string(), pkg)
