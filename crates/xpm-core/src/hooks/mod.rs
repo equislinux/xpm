@@ -28,6 +28,10 @@ const PACSAVE_SUFFIX: &str = ".pacsave";
 
 /// A hook that executes before or after an operation.
 pub trait Hook: Send + Sync {
+    fn prepare<'a>(&'a self, _context: &'a HookContext) -> XpmResult<Option<PreparedHook<'a>>> {
+        Ok(None)
+    }
+
     fn name(&self) -> &str;
     fn run(&self, context: &HookContext) -> XpmResult<()>;
 }
@@ -109,6 +113,9 @@ pub struct HookChain {
     hooks: Vec<Box<dyn Hook>>,
 }
 
+/// Work prepared before package files are changed and applied at the hook's usual position.
+pub type PreparedHook<'a> = Box<dyn FnOnce() -> XpmResult<()> + 'a>;
+
 impl HookChain {
     pub fn new() -> Self {
         HookChain { hooks: Vec::new() }
@@ -119,15 +126,24 @@ impl HookChain {
     }
 
     pub fn run(&self, context: &HookContext) -> XpmResult<()> {
-        for hook in &self.hooks {
-            let result = hook.run(context);
-            if let Err(e) = result {
-                return Err(XpmError::Package(format!(
-                    "hook '{}' failed: {}",
-                    hook.name(),
-                    e
-                )));
-            }
+        let hook_error = |hook: &dyn Hook, error: XpmError| {
+            XpmError::Package(format!("hook '{}' failed: {}", hook.name(), error))
+        };
+        let prepared = self
+            .hooks
+            .iter()
+            .map(|hook| {
+                hook.prepare(context)
+                    .map_err(|error| hook_error(hook.as_ref(), error))
+            })
+            .collect::<XpmResult<Vec<_>>>()?;
+
+        for (hook, prepared) in self.hooks.iter().zip(prepared) {
+            let result = match prepared {
+                Some(apply) => apply(),
+                None => hook.run(context),
+            };
+            result.map_err(|error| hook_error(hook.as_ref(), error))?;
         }
         Ok(())
     }
