@@ -15,8 +15,19 @@ All notable changes to this project are documented in this file.
 - Repository sync uses ETag/`If-None-Match` (304), downloads `.db` and `.files`
   concurrently, and skips `.files` in the internal sync performed by
   `upgrade`. `--force` now bypasses validators.
+- `install` parses remote package metadata in parallel, and packages with
+  `.INSTALL` join the parallel extraction batch when scriptlets are skipped.
 - Package resolution and file-conflict detection use indexes instead of
   repeated linear scans, and upgrades read the local database once per phase.
+
+### Fixed
+
+- A conditional `304` is only trusted after the local `.db`/`.files` SHA-256
+  matches the checksum recorded when the file was verified.
+- Repository validators are tied to the mirror that produced them; switching
+  mirrors forces a full download instead of reusing another mirror's ETag.
+- A `.db` update marks `.files` as stale, and file queries refresh it
+  automatically before answering.
 
 ### Documentation
 
@@ -24,7 +35,7 @@ All notable changes to this project are documented in this file.
 
 ### Validation
 
-- `scripts/ci-local.sh`, `cargo test --workspace` (493 tests), clippy, release
+- `scripts/ci-local.sh`, `cargo test --workspace` (500 tests), clippy, release
   build and local install/upgrade sandboxes pass.
 
 ## [2026-11-27]

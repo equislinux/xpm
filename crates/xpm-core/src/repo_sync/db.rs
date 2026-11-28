@@ -8,36 +8,75 @@ use super::*;
 struct MetadataState {
     etag: Option<String>,
     last_modified: Option<String>,
+    #[serde(default)]
+    mirror: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+struct CachedMetadata {
+    condition: DownloadCondition,
+    sha256: String,
 }
 
 fn metadata_path(sync_dir: &Path, repo: &str, suffix: &str) -> PathBuf {
     sync_dir.join(format!(".{}.{}.meta.json", repo, suffix))
 }
 
-fn read_condition(metadata_path: &Path, dest: &Path) -> Option<DownloadCondition> {
+fn dirty_path(sync_dir: &Path, repo: &str) -> PathBuf {
+    sync_dir.join(format!(".{}.files.dirty", repo))
+}
+
+/// Whether the file database for `repo` is known to be older than its `.db`.
+pub fn files_database_dirty(sync_dir: &Path, repo: &str) -> bool {
+    dirty_path(sync_dir, repo).is_file()
+}
+
+fn mark_files_dirty(sync_dir: &Path, repo: &str) {
+    let _ = fs::write(dirty_path(sync_dir, repo), b"");
+}
+
+fn clear_files_dirty(sync_dir: &Path, repo: &str) {
+    let _ = fs::remove_file(dirty_path(sync_dir, repo));
+}
+
+fn read_cached_metadata(metadata_path: &Path, dest: &Path, mirror: &str) -> Option<CachedMetadata> {
     if !dest.is_file() {
         return None;
     }
     let text = fs::read_to_string(metadata_path).ok()?;
     let state: MetadataState = serde_json::from_str(&text).ok()?;
+
+    // A validator is only meaningful for the mirror that produced it. With a
+    // different mirror, force a full download instead of trusting a possible
+    // 304 for content we never verified from that server.
+    if state.mirror.as_deref() != Some(mirror) {
+        return None;
+    }
+
+    // Old metadata files did not store a checksum; they cannot be trusted for
+    // a 304. Download once to rebuild the metadata with integrity data.
+    let sha256 = state.sha256?;
     if state.etag.is_none() && state.last_modified.is_none() {
         return None;
     }
-    Some(DownloadCondition {
-        etag: state.etag,
-        last_modified: state.last_modified,
+
+    Some(CachedMetadata {
+        condition: DownloadCondition {
+            etag: state.etag,
+            last_modified: state.last_modified,
+        },
+        sha256,
     })
 }
 
-fn write_metadata(metadata_path: &Path, outcome: &DownloadOutcome) {
+fn write_metadata(metadata_path: &Path, outcome: &DownloadOutcome, mirror: &str, sha256: &str) {
     let state = MetadataState {
         etag: outcome.etag.clone(),
         last_modified: outcome.last_modified.clone(),
+        mirror: Some(mirror.to_string()),
+        sha256: Some(sha256.to_string()),
     };
-    if state.etag.is_none() && state.last_modified.is_none() {
-        let _ = fs::remove_file(metadata_path);
-        return;
-    }
     if let Ok(text) = serde_json::to_string(&state) {
         let tmp = metadata_path.with_extension("tmp");
         if fs::write(&tmp, text).is_ok() {
@@ -46,21 +85,111 @@ fn write_metadata(metadata_path: &Path, outcome: &DownloadOutcome) {
     }
 }
 
-fn join_result(result: thread::Result<XpmResult<DownloadOutcome>>) -> XpmResult<DownloadOutcome> {
+fn join_bool(result: thread::Result<XpmResult<bool>>) -> XpmResult<bool> {
     match result {
         Ok(result) => result,
         Err(_) => Err(XpmError::Other("sync worker thread panicked".to_string())),
     }
 }
 
-fn verify_files(
-    files_temp: &Path,
-    files_sig_url: &str,
+#[allow(clippy::too_many_arguments)]
+fn download_metadata(
+    url: &str,
+    sig_url: &str,
+    temp: &Path,
+    dest: &Path,
+    meta: &Path,
+    mirror: &str,
+    retries: u32,
     sig_level: SigLevel,
     keyring_path: &Path,
-    retries: u32,
-) -> XpmResult<()> {
-    verify_remote_signature(files_temp, files_sig_url, sig_level, keyring_path, retries)
+    force: bool,
+    show_progress: bool,
+) -> XpmResult<bool> {
+    let cached = if force {
+        None
+    } else {
+        read_cached_metadata(meta, dest, mirror)
+    };
+    let condition = cached.as_ref().map(|cached| &cached.condition);
+
+    let mut outcome = match download_with_retries_outcome(
+        url,
+        temp,
+        retries,
+        show_progress,
+        None,
+        None,
+        Some(METADATA_TIMEOUT),
+        true,
+        condition,
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            let _ = fs::remove_file(temp);
+            return Err(err);
+        }
+    };
+
+    if !outcome.downloaded {
+        let local_valid = cached.as_ref().is_some_and(|cached| {
+            sha256_hex_file(dest)
+                .map(|actual| actual.eq_ignore_ascii_case(&cached.sha256))
+                .unwrap_or(false)
+        });
+        if local_valid {
+            return Ok(false);
+        }
+
+        tracing::warn!(
+            url,
+            "mirror reported metadata as unchanged but the local file failed integrity validation; downloading again"
+        );
+        outcome = match download_with_retries_outcome(
+            url,
+            temp,
+            retries,
+            show_progress,
+            None,
+            None,
+            Some(METADATA_TIMEOUT),
+            true,
+            None,
+        ) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = fs::remove_file(temp);
+                return Err(err);
+            }
+        };
+        if !outcome.downloaded {
+            let _ = fs::remove_file(temp);
+            return Err(XpmError::Database(format!(
+                "mirror '{}' returned not-modified without a conditional request",
+                mirror
+            )));
+        }
+    }
+
+    if let Err(err) = verify_remote_signature(temp, sig_url, sig_level, keyring_path, retries) {
+        let _ = fs::remove_file(temp);
+        return Err(err);
+    }
+
+    let digest = match sha256_hex_file(temp) {
+        Ok(digest) => digest,
+        Err(err) => {
+            let _ = fs::remove_file(temp);
+            return Err(err);
+        }
+    };
+
+    if let Err(err) = fs::rename(temp, dest) {
+        let _ = fs::remove_file(temp);
+        return Err(err.into());
+    }
+    write_metadata(meta, &outcome, mirror, &digest);
+    Ok(true)
 }
 
 pub fn sync_repo_databases(
@@ -112,63 +241,61 @@ pub fn sync_repo_databases_with_options(
         let db_sig_url = format!("{db_url}.sig");
         let files_url = format!("{base}/{}.files", repo.name);
         let files_sig_url = format!("{files_url}.sig");
-
-        let db_condition = if options.force {
-            None
-        } else {
-            read_condition(&db_meta, &db_dest)
-        };
-        let files_condition = if options.force || !options.need_files {
-            None
-        } else {
-            read_condition(&files_meta, &files_dest)
-        };
+        let files_force = options.force || files_database_dirty(sync_dir, &repo.name);
 
         let (db_result, files_result) = thread::scope(|scope| {
             let db_handle = scope.spawn(|| {
-                download_with_retries_outcome(
+                download_metadata(
                     &db_url,
+                    &db_sig_url,
                     &db_temp,
+                    &db_dest,
+                    &db_meta,
+                    base,
                     retries,
+                    sig_level,
+                    keyring_path,
+                    options.force,
                     true,
-                    None,
-                    None,
-                    Some(METADATA_TIMEOUT),
-                    true,
-                    db_condition.as_ref(),
                 )
             });
             let files_handle = options.need_files.then(|| {
                 scope.spawn(|| {
-                    download_with_retries_outcome(
+                    download_metadata(
                         &files_url,
+                        &files_sig_url,
                         &files_temp,
+                        &files_dest,
+                        &files_meta,
+                        base,
                         retries,
+                        sig_level,
+                        keyring_path,
+                        files_force,
                         false,
-                        None,
-                        None,
-                        Some(METADATA_TIMEOUT),
-                        true,
-                        files_condition.as_ref(),
                     )
                 })
             });
             (db_handle.join(), files_handle.map(|handle| handle.join()))
         });
 
-        let db_outcome = match join_result(db_result) {
-            Ok(outcome) => outcome,
+        let db_downloaded = match join_bool(db_result) {
+            Ok(downloaded) => downloaded,
             Err(err) => {
                 let _ = fs::remove_file(&db_temp);
                 if options.need_files {
                     let _ = fs::remove_file(&files_temp);
+                    // The .files thread may have published a file from this
+                    // mirror before the .db failed. Force a refresh from the
+                    // mirror that eventually succeeds.
+                    mark_files_dirty(sync_dir, &repo.name);
                 }
                 last_error = Some(err);
                 continue;
             }
         };
 
-        if !db_outcome.downloaded && !db_dest.is_file() {
+        if !db_downloaded && !db_dest.is_file() {
             let _ = fs::remove_file(&db_temp);
             if options.need_files {
                 let _ = fs::remove_file(&files_temp);
@@ -180,101 +307,59 @@ pub fn sync_repo_databases_with_options(
             continue;
         }
 
-        if db_outcome.downloaded {
-            if let Err(err) =
-                verify_remote_signature(&db_temp, &db_sig_url, sig_level, keyring_path, retries)
-            {
-                let _ = fs::remove_file(&db_temp);
-                if options.need_files {
-                    let _ = fs::remove_file(&files_temp);
-                }
-                last_error = Some(err);
-                continue;
-            }
-            fs::rename(&db_temp, &db_dest)?;
-            write_metadata(&db_meta, &db_outcome);
-        }
-
         let mut files_downloaded = false;
         let mut files_error: Option<XpmError> = None;
 
         if options.need_files {
             if let Some(result) = files_result {
-                match join_result(result) {
-                    Ok(outcome) => {
-                        if outcome.downloaded {
-                            match verify_files(
-                                &files_temp,
-                                &files_sig_url,
-                                sig_level,
-                                keyring_path,
-                                retries,
-                            ) {
-                                Ok(()) => {
-                                    fs::rename(&files_temp, &files_dest)?;
-                                    write_metadata(&files_meta, &outcome);
-                                    files_downloaded = true;
-                                }
-                                Err(err) => {
-                                    let _ = fs::remove_file(&files_temp);
-                                    files_error = Some(err);
-                                }
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        files_error = Some(err);
-                    }
+                match join_bool(result) {
+                    Ok(downloaded) => files_downloaded = downloaded,
+                    Err(err) => files_error = Some(err),
                 }
             }
 
-            // A new .db with an unchanged (304) or failed .files would leave
-            // the file database from a different repository revision. Force a
-            // fresh copy from the same mirror before accepting the new .db.
-            if db_outcome.downloaded && !files_downloaded {
+            // A changed .db with an unchanged (or failed) .files would leave
+            // the file database from a different repository revision. Also
+            // force when a previous upgrade marked .files as stale.
+            if (db_downloaded || files_force) && !files_downloaded {
                 let _ = fs::remove_file(&files_temp);
-                match download_with_retries_outcome(
+                match download_metadata(
                     &files_url,
+                    &files_sig_url,
                     &files_temp,
+                    &files_dest,
+                    &files_meta,
+                    base,
                     retries,
-                    false,
-                    None,
-                    None,
-                    Some(METADATA_TIMEOUT),
+                    sig_level,
+                    keyring_path,
                     true,
-                    None,
+                    false,
                 ) {
-                    Ok(outcome) if outcome.downloaded => {
-                        match verify_files(
-                            &files_temp,
-                            &files_sig_url,
-                            sig_level,
-                            keyring_path,
-                            retries,
-                        ) {
-                            Ok(()) => {
-                                fs::rename(&files_temp, &files_dest)?;
-                                write_metadata(&files_meta, &outcome);
-                                files_downloaded = true;
-                                files_error = None;
-                            }
-                            Err(err) => {
-                                let _ = fs::remove_file(&files_temp);
-                                files_error = Some(err);
-                            }
-                        }
+                    Ok(true) => {
+                        files_downloaded = true;
+                        files_error = None;
                     }
-                    Ok(_) => {
+                    Ok(false) => {
                         files_error = Some(XpmError::Database(format!(
-                            "mirror '{}' returned an unchanged .files without a conditional request",
+                            "mirror '{}' returned not-modified while refreshing .files",
                             base
                         )));
                     }
-                    Err(err) => {
-                        files_error = Some(err);
-                    }
+                    Err(err) => files_error = Some(err),
                 }
             }
+
+            if files_downloaded {
+                clear_files_dirty(sync_dir, &repo.name);
+            } else if db_downloaded || files_error.is_some() {
+                mark_files_dirty(sync_dir, &repo.name);
+            } else {
+                // Both databases were unchanged and verified locally.
+                clear_files_dirty(sync_dir, &repo.name);
+            }
+        } else if db_downloaded {
+            mark_files_dirty(sync_dir, &repo.name);
         }
 
         if let Some(err) = files_error {
@@ -283,7 +368,7 @@ pub fn sync_repo_databases_with_options(
 
         return Ok(RepoSyncResult {
             mirror: base.to_string(),
-            db_downloaded: db_outcome.downloaded,
+            db_downloaded,
             files_downloaded,
         });
     }

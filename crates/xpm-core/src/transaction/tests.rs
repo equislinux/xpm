@@ -399,3 +399,117 @@ fn parallel_install_batch_extracts_every_package() {
         );
     }
 }
+#[test]
+fn scriptlet_packages_join_the_parallel_batch_when_scriptlets_are_skipped() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+
+    let pkg = make_named_package(&cache_dir, "scripted", b"scripted");
+    let metadata = Arc::new(PackageMetadata {
+        meta: PackageMeta {
+            name: "scripted".to_string(),
+            version: "1.0".to_string(),
+            release: "1".to_string(),
+            ..PackageMeta::default()
+        },
+        buildinfo: None,
+        mtree: Vec::new(),
+        mtree_raw: None,
+        install_script: Some(b"post_install() { :; }".to_vec()),
+        files: Vec::new(),
+        backup_md5: std::collections::HashMap::new(),
+    });
+
+    let mut tx = Transaction::new(root, local_db).expect("create transaction");
+    tx.set_hooks(HookChain::default());
+    tx.cache_package_metadata(pkg.clone(), metadata);
+    tx.add_install("scripted".to_string(), "1.0-1".to_string(), pkg)
+        .expect("add install");
+    let op = tx.operations[0].clone();
+
+    tx.set_scriptlet_mode(ScriptletMode::Auto);
+    assert!(
+        tx.fast_install_metadata(&op).is_none(),
+        "auto mode must keep .INSTALL packages sequential"
+    );
+
+    tx.set_scriptlet_mode(ScriptletMode::Skip);
+    assert!(
+        tx.fast_install_metadata(&op).is_some(),
+        "skip mode must allow parallel extraction"
+    );
+}
+fn make_named_package_with_install(dir: &Path, name: &str) -> PathBuf {
+    let pkg_path = dir.join(format!("{name}-1.0-1-x86_64.xp"));
+    let mut raw_tar = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut raw_tar);
+        let pkginfo =
+            format!("pkgname = {name}\npkgver = 1.0-1\npkgdesc = {name}\narch = x86_64\n");
+        for (entry, data) in [
+            (".PKGINFO", pkginfo.as_bytes()),
+            (".INSTALL", b"post_install() { :; }\n".as_slice()),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(entry).unwrap();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_uid(0);
+            header.set_gid(0);
+            header.set_cksum();
+            builder.append(&header, data).unwrap();
+        }
+        let content = name.as_bytes();
+        let mut header = tar::Header::new_gnu();
+        header.set_path(format!("usr/bin/{name}")).unwrap();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o755);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_cksum();
+        builder.append(&header, content).unwrap();
+        builder.finish().unwrap();
+    }
+    std::fs::write(&pkg_path, zstd::encode_all(&raw_tar[..], 3).unwrap()).unwrap();
+    pkg_path
+}
+
+#[test]
+fn skip_mode_commits_scriptlet_packages_with_parallel_extraction() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+
+    let mut tx = Transaction::new(root.clone(), local_db.clone()).expect("create transaction");
+    tx.set_hooks(HookChain::default());
+    tx.set_scriptlet_mode(ScriptletMode::Skip);
+
+    for name in ["alpha", "scripted"] {
+        let pkg = if name == "scripted" {
+            make_named_package_with_install(&cache_dir, name)
+        } else {
+            make_named_package(&cache_dir, name, name.as_bytes())
+        };
+        let metadata = Arc::new(crate::package::read_metadata(&pkg).expect("metadata"));
+        tx.cache_package_metadata(pkg.clone(), metadata);
+        tx.add_install(name.to_string(), "1.0-1".to_string(), pkg)
+            .expect("add install");
+    }
+
+    tx.prepare().expect("prepare");
+    tx.commit().expect("parallel commit with skip mode");
+
+    for name in ["alpha", "scripted"] {
+        assert!(
+            root.join(format!("usr/bin/{name}")).is_file(),
+            "{name} must be extracted"
+        );
+        assert!(
+            local_db.join(name).join("version").is_file(),
+            "{name} must be recorded"
+        );
+    }
+    let install = fs::read_to_string(local_db.join("scripted/install")).expect("install script");
+    assert!(install.contains("post_install"));
+}

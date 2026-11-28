@@ -92,3 +92,39 @@ fn cache_clean_safe_and_all_modes() {
         .filter_map(|entry| entry.ok())
         .all(|entry| entry.file_name() == "notes.txt"));
 }
+#[test]
+fn file_database_refreshes_automatically_when_stale() {
+    let fixture = Fixture::new();
+    fixture.publish("core", &[Entry::new("hello", "1.0-1")]);
+    assert_success(&fixture.run(&["-Fy"]));
+
+    // Publish v2 only to the mirror so the local sync DB is still v1.
+    let hello_v2 = Entry::new("hello", "2.0-1");
+    let filename = format!("hello-2.0-1-{}.pkg.tar.zst", fixture.arch);
+    fs::write(
+        fixture.mirror.join(&fixture.arch).join(&filename),
+        build_package(&fixture.arch, &hello_v2),
+    )
+    .expect("v2 package");
+    fs::write(
+        fixture.mirror.join(&fixture.arch).join("core.db"),
+        build_repo_db(std::slice::from_ref(&hello_v2), false),
+    )
+    .expect("v2 db");
+    fs::write(
+        fixture.mirror.join(&fixture.arch).join("core.files"),
+        build_repo_db(std::slice::from_ref(&hello_v2), true),
+    )
+    .expect("v2 files");
+
+    // The upgrade sync updates .db but skips .files, so the file DB is stale.
+    assert_success(&fixture.run(&["upgrade"]));
+
+    let query = fixture.run(&["-F", "usr/bin/hello"]);
+    assert_success(&query);
+    assert!(
+        stdout(&query).contains("hello 2.0-1"),
+        "stale .files must be refreshed on demand: {}",
+        stdout(&query)
+    );
+}

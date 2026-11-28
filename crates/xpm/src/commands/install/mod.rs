@@ -5,7 +5,7 @@ use super::*;
 mod execute;
 mod plan;
 
-use super::download::{prefetch_downloads, verify_signatures_parallel};
+use super::download::{prefetch_downloads, read_metadata_parallel, verify_signatures_parallel};
 
 pub(super) struct InstallPlan {
     resolved: Vec<(Repository, RepoEntry, bool)>,

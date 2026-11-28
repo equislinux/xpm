@@ -160,16 +160,11 @@ fn signature_cache_path(artifact_path: &Path) -> PathBuf {
     artifact_path.with_file_name(format!("{file_name}.sig"))
 }
 
-/// Verify SHA-256 for a file if checksum metadata is available.
+/// Compute the SHA-256 of a file using a fixed-size buffer.
 ///
-/// The file is read in fixed-size chunks so a multi-gigabyte package does not
-/// have to fit in memory just to validate it.
-pub fn verify_sha256(path: &Path, expected_hex: &str) -> XpmResult<()> {
-    let expected = expected_hex.trim();
-    if expected.is_empty() {
-        return Ok(());
-    }
-
+/// The file is read in chunks so a multi-gigabyte package does not have to fit
+/// in memory just to validate it.
+pub fn sha256_hex_file(path: &Path) -> XpmResult<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -180,8 +175,17 @@ pub fn verify_sha256(path: &Path, expected_hex: &str) -> XpmResult<()> {
         }
         hasher.update(&buffer[..read]);
     }
-    let actual = format!("{:x}", hasher.finalize());
+    Ok(format!("{:x}", hasher.finalize()))
+}
 
+/// Verify SHA-256 for a file if checksum metadata is available.
+pub fn verify_sha256(path: &Path, expected_hex: &str) -> XpmResult<()> {
+    let expected = expected_hex.trim();
+    if expected.is_empty() {
+        return Ok(());
+    }
+
+    let actual = sha256_hex_file(path)?;
     if actual.eq_ignore_ascii_case(expected) {
         Ok(())
     } else {

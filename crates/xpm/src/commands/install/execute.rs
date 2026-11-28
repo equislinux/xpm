@@ -51,6 +51,27 @@ pub(super) fn run(
         config.options.parallel_downloads,
     )?;
 
+    // Parse remote package metadata in parallel. Items skipped by --needed do
+    // not have a mirror entry and are not parsed here.
+    let mut remote_metadata: Vec<Option<Arc<PackageMetadata>>> = vec![None; plan.resolved.len()];
+    let mut metadata_plan = Vec::new();
+    let mut metadata_indices = Vec::new();
+    for (index, item) in plan.resolved.iter().enumerate() {
+        if mirrors[index].is_some() {
+            metadata_plan.push(item.clone());
+            metadata_indices.push(index);
+        }
+    }
+    let parsed = read_metadata_parallel(
+        &metadata_plan,
+        &arch,
+        cache_dir,
+        config.options.parallel_downloads,
+    )?;
+    for (metadata, index) in parsed.into_iter().zip(metadata_indices) {
+        remote_metadata[index] = Some(metadata);
+    }
+
     // Phase 1a: local package files (already "downloaded")
     for (path, metadata) in &plan.local_metadata {
         let path = path.as_path();
@@ -160,10 +181,9 @@ pub(super) fn run(
             anyhow::bail!("{err}");
         }
 
-        let metadata = Arc::new(
-            read_metadata(&dest)
-                .with_context(|| format!("failed to read metadata from {}", dest.display()))?,
-        );
+        let metadata = remote_metadata[index]
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("missing metadata for {}", dest.display()))?;
         tx.cache_package_metadata(dest.clone(), metadata.clone());
         target_manifests.push(target_manifest(&local_db_dir, &entry.name, &metadata)?);
         target_pkgs.push(install_target(&metadata.meta, &entry.version));

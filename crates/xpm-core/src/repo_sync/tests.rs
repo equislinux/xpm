@@ -352,6 +352,12 @@ impl HttpMirror {
         state.db_etag = etag.to_string();
     }
 
+    fn set_files(&self, body: &[u8], etag: &str) {
+        let mut state = self.state.lock().expect("state");
+        state.files = body.to_vec();
+        state.files_etag = etag.to_string();
+    }
+
     fn set_serve_files(&self, serve: bool) {
         self.state.lock().expect("state").serve_files = serve;
     }
@@ -521,4 +527,159 @@ fn sync_can_skip_the_files_database() {
     let requests = mirror.take_requests();
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert!(requests[0].path.ends_with("/core.db"));
+}
+
+#[test]
+fn http_sync_redownloads_when_a_304_local_file_is_corrupt() {
+    let mirror = HttpMirror::start();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+    let repo = http_repo(&mirror);
+
+    sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("first sync");
+    mirror.take_requests();
+
+    std::fs::write(sync.join("core.db"), b"corrupt-local-db").expect("corrupt db");
+    let result = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("second sync");
+    assert!(result.db_downloaded);
+    assert_eq!(
+        std::fs::read_to_string(sync.join("core.db")).expect("db"),
+        "db-v1"
+    );
+
+    let requests = mirror.take_requests();
+    let db_requests: Vec<&MirrorRequest> = requests
+        .iter()
+        .filter(|request| request.path.ends_with("/core.db"))
+        .collect();
+    assert!(
+        db_requests
+            .iter()
+            .any(|request| request.if_none_match.is_none()),
+        "a corrupt local db must be downloaded again: {requests:?}"
+    );
+}
+
+#[test]
+fn http_sync_does_not_send_validators_to_a_different_mirror() {
+    let mirror_a = HttpMirror::start();
+    let mirror_b = HttpMirror::start();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+
+    sync_repo_databases_with_options(
+        &http_repo(&mirror_a),
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("first sync");
+    mirror_a.take_requests();
+
+    let mut repo = http_repo(&mirror_b);
+    repo.server = vec![mirror_b.base_url.clone()];
+    let result = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("second mirror sync");
+    assert!(result.db_downloaded);
+
+    let requests = mirror_b.take_requests();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.if_none_match.is_none()),
+        "validators must not cross mirrors: {requests:?}"
+    );
+}
+
+#[test]
+fn sync_marks_files_dirty_and_forces_a_refresh() {
+    let mirror = HttpMirror::start();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sync = temp.path().join("sync");
+    let keyring = temp.path().join("trustedkeys.gpg");
+    std::fs::write(&keyring, b"not-a-real-keyring").expect("keyring");
+    let repo = http_repo(&mirror);
+
+    sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("first sync");
+    mirror.take_requests();
+
+    mirror.set_db(b"db-v2", "\"db-v2\"");
+    mirror.set_files(b"files-v2", "\"files-v2\"");
+    let db_only = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, false),
+    )
+    .expect("db-only sync");
+    assert!(db_only.db_downloaded);
+    assert!(files_database_dirty(&sync, "core"));
+    assert_eq!(
+        std::fs::read_to_string(sync.join("core.files")).expect("files"),
+        "files-v1"
+    );
+
+    let refreshed = sync_repo_databases_with_options(
+        &repo,
+        "x86_64",
+        &sync,
+        1,
+        SigLevel::Never,
+        &keyring,
+        sync_options(false, true),
+    )
+    .expect("files refresh");
+    assert!(!refreshed.db_downloaded);
+    assert!(refreshed.files_downloaded);
+    assert!(!files_database_dirty(&sync, "core"));
+    assert_eq!(
+        std::fs::read_to_string(sync.join("core.files")).expect("files"),
+        "files-v2"
+    );
 }

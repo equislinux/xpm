@@ -176,3 +176,18 @@ fn upgrade_redownloads_a_corrupt_cache_entry() {
         "the corrupt cache entry must be replaced by a freshly downloaded package"
     );
 }
+#[test]
+fn install_needed_skips_a_package_without_a_cached_archive() {
+    let fixture = Fixture::new();
+    fixture.add_installed("hello", "1.0-1");
+    fixture.publish("core", &[Entry::new("hello", "1.0-1")]);
+    assert_success(&fixture.run(&["sync"]));
+
+    let install = fixture.run(&["install", "--needed", "hello"]);
+    assert_success(&install);
+    assert!(
+        stdout(&install).contains("up to date"),
+        "{}",
+        stdout(&install)
+    );
+}

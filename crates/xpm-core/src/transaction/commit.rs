@@ -137,9 +137,11 @@ impl Transaction {
             return None;
         };
         let metadata = self.metadata_cache.get(pkg_file)?;
-        // Any .INSTALL scriptlet keeps the package on the sequential path:
-        // pre/post hooks and package order must remain observable.
-        if metadata.install_script.is_some() {
+        // A .INSTALL scriptlet keeps the package on the sequential path so
+        // pre/post hooks and package order remain observable. In skip mode
+        // the scriptlets are never executed, so extraction can be batched
+        // with the other pure installs.
+        if metadata.install_script.is_some() && self.scriptlet_mode != ScriptletMode::Skip {
             return None;
         }
         Some(metadata.clone())

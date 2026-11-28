@@ -60,12 +60,14 @@ mod progress;
 mod transfer;
 mod verify;
 
-pub use db::{sync_repo_databases, sync_repo_databases_with_options};
+pub use db::{files_database_dirty, sync_repo_databases, sync_repo_databases_with_options};
 pub use download::{
     download_first_available, download_first_available_checked, download_first_available_quiet,
     download_first_available_tracked, package_download_candidates,
 };
-pub use verify::{verify_remote_signature, verify_remote_signature_any, verify_sha256};
+pub use verify::{
+    sha256_hex_file, verify_remote_signature, verify_remote_signature_any, verify_sha256,
+};
 
 use download::{download_with_retries, download_with_retries_outcome, http_client};
 use progress::DownloadProgress;
