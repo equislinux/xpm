@@ -62,7 +62,7 @@ Known open issues (tracked in this repo):
 
 `xpm` keeps its own ROADMAP.md inside this repo with phases 0-10. Progress highlights:
 
-- Phases 0-1 complete: scaffolding, CLI with 8 subcommands plus `repo`/`usage`, TOML config.
+- Phases 0-1 complete: scaffolding, the full CLI (sync/install/build/bootstrap/remove/upgrade/query/check/etc.), TOML config.
 - Phase 2 (libalpm FFI bridge) skipped by design — the project went straight to native Rust to
   avoid C dependencies.
 - Phase 3 complete: SAT resolver using `resolvo`, ALPM `vercmp` version comparison, dependency
@@ -71,7 +71,8 @@ Known open issues (tracked in this repo):
   post-install integrity validation.
 - Phase 5 largely complete: ALPM `.db` / `.files` parsing, local database under
   `/var/lib/xpm/local/`, remote sync with HTTP downloads, GitHub Pages backend, URL variable
-  substitution.
+  substitution, conditional sync (ETag/304 with local SHA validation) and stale `.files`
+  refresh.
 - Phase 10 security execution track: detached `.db.sig` and package `.sig` verification plus
   keyring loading are implemented.
 
@@ -91,11 +92,15 @@ The `Cargo.toml` currently reports version `0.1.1`.
 
 Not every subcommand is fully wired to engine logic yet. From `crates/xpm/src/commands/`:
 
-- `sync`, `install`, `remove`, `upgrade`, and `repo` dispatch to real transaction/download logic.
+- `sync`, `install`, `build`, `bootstrap`, `remove`, `upgrade`, `repo` and `clean` dispatch
+  to real transaction/download/build logic.
 - `install` runs the SAT resolver over the sync databases: dependency closure, dependency order,
   `name=version` requirements and unversioned `provides`.
-- `query` (including `--orphans`), `search`, `info`, and `files` read the local and sync
-  databases.
+- `query` (including `--orphans`, `--owner`, `--foreign` and `--native`), `search`, `info`,
+  `files`, `groups`, `list` and `file-db` read the local and sync databases.
+- `check` verifies installed files (`--full` hashes/modes) and repairs corrupted `files`
+  manifests from `.MTREE` with `--repair`.
+- `mark` changes install reasons and `deptest` tests dependency specifications.
 - `history` links each transaction to the generation it produced (`gen:NNNN`), `diff <generation>`
   compares the live database against a generation's `packages.tsv`, and `rollback --last`
   replays the inverse of the newest successful transaction from the package cache
@@ -104,6 +109,9 @@ Not every subcommand is fully wired to engine logic yet. From `crates/xpm/src/co
   configuration files are never silently overwritten and survive removals unless `--nosave`.
 - Pacman-style ALPM hooks (`/usr/share/libalpm/hooks`, `/etc/pacman.d/hooks`) run around every
   transaction, so the distribution's generation hooks work under xpm as well.
+- Installs are extracted in parallel; safe upgrades join the parallel batch only with
+  `parallel_upgrade_extract = true`. Package signatures use the system `gpg` keyring and a
+  verification cache for unchanged artifacts.
 
 See [Usage](usage.md) for the full reference and [Architecture](architecture.md) for the
 implementation details.

@@ -70,8 +70,7 @@ Problemas abiertos conocidos (seguimiento en este repo):
 
 `xpm` mantiene su propia ROADMAP.md con fases 0-10. Lo más relevante:
 
-- Fases 0-1 completas: scaffolding, CLI con 8 subcomandos más `repo`/`usage`,
-  configuración TOML.
+- Fases 0-1 completas: scaffolding, CLI completa (sync/install/build/bootstrap/remove/upgrade/query/check/etc.) y configuración TOML.
 - Fase 2 (puente FFI de libalpm) omitida por diseño — el proyecto fue directo a
   Rust nativo para evitar dependencias C.
 - Fase 3 completa: resolver SAT con `resolvo`, comparación de versiones
@@ -81,7 +80,8 @@ Problemas abiertos conocidos (seguimiento en este repo):
   extracción de archivos y validación de integridad post-instalación.
 - Fase 5 mayormente completa: parseo de `.db` / `.files` de ALPM, base local
   bajo `/var/lib/xpm/local/`, sync remoto con descargas HTTP, backend de GitHub
-  Pages, sustitución de variables en URLs.
+  Pages, sustitución de variables en URLs, sync condicional (ETag/304 con
+  validación SHA local) y refresco de `.files` stale.
 - Fase 10, pista de seguridad: verificación de `.db.sig` y `.sig` de paquetes
   más carga de keyring.
 
@@ -102,13 +102,18 @@ El `Cargo.toml` declara actualmente la versión `0.1.1`.
 No todos los subcomandos están totalmente cableados al motor. De
 `crates/xpm/src/main.rs`:
 
-- `sync`, `install`, `remove`, `upgrade` y `repo` despachan a lógica real de
-  transacciones/descargas.
+- `sync`, `install`, `build`, `bootstrap`, `remove`, `upgrade`, `repo` y
+  `clean` despachan a lógica real de transacciones/descargas/build.
 - `install` corre el resolver SAT sobre las bases de sync: cierre de
   dependencias, orden de dependencias, requisitos `name=version` y `provides`
   sin versión.
-- `query` (incluido `--orphans`), `search`, `info` y `files` leen las bases
-  local y de sync.
+- `query` (incluidos `--orphans`, `--owner`, `--foreign` y `--native`),
+  `search`, `info`, `files`, `groups`, `list` y `file-db` leen las bases local
+  y de sync.
+- `check` verifica archivos instalados (`--full` hashes/modos) y repara
+  manifiestos `files` corruptos desde `.MTREE` con `--repair`.
+- `mark` cambia la razón de instalación y `deptest` prueba especificaciones de
+  dependencias.
 - `history` enlaza cada transacción con la generación que produjo (`gen:NNNN`),
   `diff <generation>` compara la base viva contra el `packages.tsv` de una
   generación, y `rollback --last` reproduce la inversa de la última transacción
@@ -119,6 +124,9 @@ No todos los subcomandos están totalmente cableados al motor. De
 - Los hooks ALPM estilo pacman (`/usr/share/libalpm/hooks`,
   `/etc/pacman.d/hooks`) corren alrededor de cada transacción, así que los
   hooks de generaciones de la distro funcionan también bajo xpm.
+- Los installs se extraen en paralelo; los upgrades seguros se unen al lote
+  solo con `parallel_upgrade_extract = true`. Las firmas usan el keyring del
+  `gpg` del sistema y una caché para artefactos sin cambios.
 
 Ver [Usage](usage.md) para la referencia completa y [Architecture](architecture.md)
 para los detalles de implementación.

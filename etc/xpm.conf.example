@@ -31,6 +31,9 @@ gpg_dir = "/etc/xpm/gnupg/"
 # Options: "required", "optional", "never"
 sig_level = "optional"
 
+# Default database signature verification level (falls back to sig_level)
+# database_sig_level = "optional"
+
 # Enable colored terminal output
 color = true
 
@@ -45,6 +48,12 @@ parallel_downloads = 10
 
 # Check available disk space before installing
 check_space = true
+
+# Package scriptlet policy: auto, skip, or require
+# scriptlet_mode = "auto"
+
+# Create ~/.local/bin shims and edit shell rc files for non-root roots
+# shell_integration = false
 
 # Execute pacman-style ALPM .hook files around transactions (default: true).
 # xpm gives hooks a temporary pacman query shim backed by its own database, so

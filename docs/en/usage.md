@@ -13,12 +13,18 @@ These flags are accepted by every subcommand.
 |------|-------|-------|-------------|
 | `--config` | `-c` | `PATH` | Path to the configuration file (default `/etc/xpm.conf`) |
 | `--verbose` | `-v` | count | Increase verbosity (`-v`, `-vv`, `-vvv`) |
-| `--no-confirm` | | | Skip confirmation prompts |
-| `--root` | | `PATH` | Alternative installation root directory |
-| `--dbpath` | | `PATH` | Alternative database directory |
+| `--no-confirm` | | | Skip confirmation prompts (alias `--noconfirm`) |
+| `--root` | `-r` | `PATH` | Alternative installation root directory |
+| `--sysroot` | | `PATH` | Operate on a mounted guest system |
+| `--dbpath` | `-b` | `PATH` | Alternative database directory |
 | `--cachedir` | | `PATH` | Alternative cache directory |
 | `--no-color` | | | Disable colored output |
 | `--no-alpm-hooks` | | | Skip pacman-style ALPM `.hook` execution for this transaction |
+| `--shell-integration` | | | Enable `~/.local/bin` shims for non-root roots |
+| `--no-shell-integration` | | | Disable shell integration (default) |
+| `--scriptlets` | | `MODE` | `auto`, `skip` or `require` |
+| `--noscriptlet` | | | Alias for `--scriptlets skip` |
+| `--noprogressbar` | | | Disable progress rendering (compatibility flag) |
 
 The CLI is defined with `clap` and requires a subcommand (`arg_required_else_help = true`).
 
@@ -40,8 +46,15 @@ xpm Sy [OPTIONS]
 
 Implementation note: `cmd_sync` in `commands/sync.rs` runs per-repository sync workers in parallel chunks,
 tries each configured mirror with retries, reports which mirror answered, and then parses the
-downloaded `.db` / `.files` so the local package count can be shown. Remote sync failures are
-warned and do not abort the whole run.
+downloaded `.db` / `.files` so the local package count can be shown. Remote sync failures
+are collected per repository; every repository is attempted and the command exits non-zero if
+any failed.
+
+HTTP sync sends `ETag`/`If-Modified-Since`. A `304` is accepted only after the local
+`.db`/`.files` matches the SHA-256 recorded at verification, and validators are tied to the
+mirror that issued them. `.db` and `.files` are downloaded in parallel. A changed `.db` marks
+`.files` as stale; `upgrade` skips `.files` in its internal sync and `file-db` refreshes it
+automatically. `--force` bypasses the validators.
 
 ### `install` — Install packages
 
@@ -59,7 +72,12 @@ xpm S <PACKAGES>... [OPTIONS]
 | `--download-only` | `-w` | Download packages without installing |
 | `--as-deps` | | Mark the package as installed as a dependency |
 | `--as-explicit` | | Mark the package as explicitly installed |
-| `--no-optional` | | Skip optional dependencies |
+| `--needed` | | Skip packages already installed at the same version |
+| `--no-optional` | | Compatibility flag; optional dependencies are not installed automatically |
+| `--print` | `-p` | Print the resolved plan without downloading or installing |
+| `--overwrite` | | Allow conflicting files matching PATTERN |
+| `--assume-installed` | | Assume `PKG=VER` is installed during resolution |
+| `--ignoregroup` | | Accepted for pacman compatibility; only `xpm upgrade` applies it |
 
 Behavior (from `commands/install/`): every configured sync database is loaded and the requested
 requirements (`name` or `name=version`) are solved with the SAT resolver, which picks candidates,
@@ -84,6 +102,8 @@ xpm R <PACKAGES>... [OPTIONS]
 |------|-------|-------------|
 | `--recursive` | `-s` | Also remove unneeded dependencies |
 | `--no-deps` | `-d` | Skip dependency checks |
+| `--cascade` | | Remove packages that depend on the targets |
+| `--unneeded` | `-u` | Keep targets still required by another package |
 | `--nosave` | `-n` | Remove configuration files as well (purge) |
 
 The package must be registered in the local database (otherwise xpm reports it is not
@@ -102,11 +122,79 @@ xpm Su [OPTIONS]
 |------|-------|-------------|
 | `--force` | | Force reinstallation of up-to-date packages |
 | `--ignore` | | Skip specific packages (repeatable, `--ignore <PKG>`) |
+| `--print` | `-p` | Print the upgrade plan without downloading or installing |
+| `--download-only` | `-w` | Download packages without committing the upgrade |
+| `--overwrite` | | Allow conflicting files matching PATTERN |
+| `--ignoregroup` | | Ignore upgrades for packages in GROUP |
+| `--assume-installed` | | Assume `PKG=VER` is installed during resolution |
 
 `upgrade` always refreshes the databases first (equivalent to `pacman -Syu`), then resolves the
 transitive closure of the packages with newer versions so new or newly-required dependencies are
 installed in the same run. Upgraded packages keep their install reason; pulled dependencies are
 recorded as deps. With no packages installed it reports "Nothing to do".
+
+With `parallel_upgrade_extract = true`, safe upgrades (no `.INSTALL` scriptlet and no
+configuration backups) are extracted in parallel; anything else stays sequential.
+
+### `check` — Verify or repair installed files
+
+Alias: `Qk`. Fast mode verifies that every path in each package's `files`
+manifest still exists with the right type. `--full` also verifies `.MTREE`
+SHA-256 digests, modes and symlink targets. `--repair` rebuilds the local
+`files` manifest from the stored `.MTREE` without touching installed files.
+
+```bash
+xpm check [--full] [PACKAGE...]
+xpm check --repair [PACKAGE...]
+xpm Qk [--full] [PACKAGE...]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--full` | Verify hashes, modes and symlink targets |
+| `--repair` | Rebuild `files` manifests from `.MTREE` (cannot be combined with `--full`) |
+
+`--repair` is the recovery path when the local ownership manifest is corrupted
+or out of sync with the installed files.
+
+### `build` — Build source packages
+
+Build a `PKGBUILD` through `xpm-makepkg` and collect the artifacts. `DIR`
+defaults to `.`; `--pkgdest` defaults to `<DIR>/.xpm-packages`.
+
+```bash
+xpm build [DIR] [OPTIONS] [-- MAKEPKG_ARGS...]
+```
+
+Common flags: `--chroot`, `--chroot-dir PATH`, `--chroot-install PKG`,
+`--preinstall PKG`, `--nodeps`, `--chroot-refresh`, `--chroot-ttl DAYS`,
+`--nocheck`, `--clean`, `--install`, `--as-deps`, `--as-explicit`,
+`--json PATH`, `--pkgdest`, `--srcdest`, `--builddir`. Remaining arguments
+after `--` go to makepkg. See [`../CLI.md`](../CLI.md) for the full table.
+
+### `bootstrap` — Bootstrap an empty root
+
+Prepare the target root and install the base system with xpm, without pacman or
+pacstrap. Packages default to `base-devel`; the root comes from `--root` or
+`root_dir`.
+
+```bash
+xpm --root /mnt bootstrap [PACKAGES]...
+```
+
+### `import-pacman` — Adopt pacman's local database
+
+One-way import of installed packages from pacman into xpm's local database.
+Pacman's database is not modified.
+
+```bash
+xpm import-pacman [--from PATH] [--force]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--from` | pacman local database directory (default `/var/lib/pacman/local`) |
+| `--force` | Overwrite entries that already exist |
 
 ### `query` — Query the local database
 
@@ -120,8 +208,17 @@ xpm Q [FILTER] [OPTIONS]
 | Argument / Flag | Short | Description |
 |-----------------|-------|-------------|
 | `FILTER` | | Optional package name filter |
+| `--format` | | `plain` (default) or `tsv` |
 | `--explicit` | `-e` | Only explicitly installed packages |
 | `--deps` | `-d` | Only packages installed as dependencies |
+| `--search` | | Treat `FILTER` as a substring |
+| `--quiet` | `-q` | Print package names only |
+| `--owner` | | Find the installed package that owns a path |
+| `--foreign` | `-m` | Packages absent from every configured sync database |
+| `--native` | `-n` | Packages present in a configured sync database |
+| `--file` | | Query a package file instead of the local database |
+| `--changelog` | | Show the stored changelog |
+| `--unrequired` | | Packages no other installed package requires |
 | `--orphans` | `-t` | Orphan packages (no longer required) |
 | `--upgrades` | `-u` | Packages with available updates |
 
@@ -173,6 +270,69 @@ xpm Ql <PACKAGE>
 
 Implementation note: implemented; reads the `files` manifest recorded at install time (empty
 for legacy installs).
+
+### `mark` — Change install reason
+
+```bash
+xpm mark --as-deps <PACKAGES>...
+xpm mark --as-explicit <PACKAGES>...
+```
+
+Changes the recorded reason without reinstalling. Alias: `D`.
+
+### `deptest` — Test dependency specifications
+
+```bash
+xpm deptest <DEPENDENCIES>...
+xpm T <DEPENDENCIES>...
+```
+
+Checks whether specifications such as `glibc>=2.39` or `libfoo.so=1-64` are
+satisfied by installed packages.
+
+### `groups` — List package groups
+
+```bash
+xpm groups [GROUP] [--local] [--quiet] [--names]
+```
+
+Without a group, lists group names with `--names` or members by default.
+`--local` uses the local database; `--quiet` prints package names only.
+
+### `list` — List available packages
+
+```bash
+xpm list [REPO] [--quiet]
+```
+
+Lists sync packages, optionally restricted to one repository.
+
+### `clean` — Remove cached package files
+
+```bash
+xpm clean [--all]
+```
+
+Without `--all`, cached packages whose name/version is not installed are
+removed. `--all` removes every cached package, including installed versions.
+Aliases: `-Sc`/`-Scc` map to safe/all cleanup in pacman compatibility mode.
+
+### `file-db` — Query sync file databases
+
+```bash
+xpm -F [OPTIONS] <PATH>...
+xpm -Fl <PACKAGE>...
+```
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--refresh` | `-y` | Refresh databases first (`-yy` forces) |
+| `--list` | `-l` | Treat targets as package names and list their files |
+| `--quiet` | `-q` | Print `repo/package` only |
+| `--repo` | | Restrict results to one repository |
+
+The local `.files` database is refreshed automatically when marked stale by an
+upgrade.
 
 ### `history`, `rollback`, `diff` — Journal and generations
 
@@ -274,8 +434,10 @@ log_file = "/var/log/xpm.log"
 gpg_dir = "/etc/xpm/gnupg"
 sig_level = "required"
 database_sig_level = "optional"
-parallel_downloads = 5
-# parallel_upgrade_extract = true
+parallel_downloads = 10
+# parallel_upgrade_extract = true   # opt-in safe-upgrade extraction
+# scriptlet_mode = "auto"           # auto | skip | require
+# shell_integration = false
 
 [[repo]]
 name = "x"
@@ -457,7 +619,7 @@ xpm usage repos              # repository management
 xpm usage <command>          # help for a specific command (sync, install, remove, upgrade, ...)
 ```
 
-`xpm <command> --help` also works through clap.
+`xpm <command> --help` and `xpm help <command>` also work through clap.
 
 ## Progress bars
 
@@ -477,6 +639,15 @@ upgrade and removal use `/`. The combined
 | `Ss` | `search` | `pacman -Ss` |
 | `Si` | `info` | `pacman -Si` |
 | `Ql` | `files` | `pacman -Ql` |
+| `Qk` | `check` | `pacman -Qk` |
+| `D` | `mark` | `pacman -D` |
+| `T` | `deptest` | `pacman -T` |
+| `-F` | `file-db` | `pacman -F` |
+| `-Sl` | `list` | `pacman -Sl` |
+| `-Sg` | `groups` | `pacman -Sg` |
+| `-Sc` / `-Scc` | `clean` / `clean --all` | `pacman -Sc` / `-Scc` |
+
+Bare aliases (`Sy`, `S`, `R`, ...) are subcommands; entries with a leading dash (`-F`, `-Sl`, `-Sc`) are pacman-style flags handled by the compatibility layer.
 
 ## Typical workflow
 
@@ -496,18 +667,18 @@ installation root is not `/`, xpm enables shell integration and creates command 
 ## Environment variables and exit codes
 
 `RUST_LOG` is honoured through `tracing-subscriber`'s `EnvFilter` to control log verbosity.
-`docs/CLI.md` additionally documents `XPM_CONFIG`, `XPM_CACHE_DIR`, `XPM_HOOKS_DIR`,
-`XPM_ALPM_HOOKS_DIRS`, `X_GEN_STATE`, and `NO_COLOR`.
+`docs/CLI.md` additionally documents `XPM_HOOKS_DIR`, `XPM_ALPM_HOOKS_DIRS`,
+`XPM_PACMAN_SHIM`, `XPM_ALPM_HOOKS_NO_CHROOT`, `XPM_EXTRACT_WORKERS`, `XPM_NO_PROGRESS`
+and `X_GEN_STATE`. `XPM_CONFIG`, `XPM_CACHE_DIR` and `NO_COLOR` are not read by xpm; use
+`--config`, `--cachedir` and `--no-color`.
 
-`docs/CLI.md` documents an exit-code matrix (0 success, 1 general error, 2 usage error, up to 7
-database locked). Note that this matrix is documented intent rather than an enforced contract in
-the current code: in practice clap reports usage errors, `anyhow` reports runtime failures, and
-other documented codes are not yet emitted by the command handlers. Verify against the code before relying
-on a specific code.
+Current exit codes: `0` success, `1` runtime failure (not found, resolver/conflict, signature,
+transaction, check, etc.) and `2` CLI usage error (clap). Treat any other code as a failure.
 
 ## References
 
-- Existing CLI reference: [`../CLI.md`](../CLI.md)
+- Documentation index: [`../README.md`](../README.md)
+- Canonical CLI reference: [`../CLI.md`](../CLI.md)
 - Fetch targets and mirror layout: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
 - Install/upgrade quick guide: [`../INSTALL_AND_UPGRADE.md`](../INSTALL_AND_UPGRADE.md)
 - Example configuration: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)

@@ -45,14 +45,14 @@ src/
 │   ├── common.rs               confirm_action/confirm_replace, path display, exit_with
 │   ├── installed.rs            Installed/sync readers and transaction manifests
 │   ├── transaction.rs          Hook/journal/commit orchestration and crash recovery entry
+│   ├── download.rs             Parallel prefetch, signature verification, metadata
 │   ├── sync.rs                 Database sync (+ parallel sync workers)
 │   ├── bootstrap.rs            Bootstrap an empty root (and its tests)
 │   ├── build.rs                `xpm build` via xpm-makepkg
 │   ├── install/
 │   │   ├── mod.rs              `xpm install` entry + InstallPlan
 │   │   ├── plan.rs             Local files, dependency resolution, --print
-│   │   ├── execute.rs          Prefetch, verify, transact and record
-│   │   └── download.rs         Parallel prefetch and signature verification
+│   │   └── execute.rs          Prefetch, verify, transact and record
 │   ├── remove.rs               `xpm remove`
 │   ├── upgrade/
 │   │   ├── mod.rs              `xpm upgrade` entry
@@ -122,7 +122,7 @@ src/
 │   ├── backup.rs               Backup lists and stored .MTREE
 │   ├── files.rs                `files` manifest IO
 │   ├── meta.rs                 Origin, version, changelog, deps/provides/groups
-│   ├── record.rs               Atomic whole-package metadata records
+│   ├── record.rs               Staged/atomic whole-package metadata records
 │   └── tests.rs                Local DB tests
 ├── repo_db/                    Sync/.files database parsing
 │   ├── mod.rs                  Public re-exports
@@ -144,7 +144,7 @@ src/
 │       ├── extract.rs          Payload extraction
 │       └── tests.rs            Reader tests
 ├── hooks/                      Transaction hooks (filesystem lifecycle)
-│   ├── mod.rs                  Hook trait, HookContext, ScriptletMode, HookChain
+│   ├── mod.rs                  Hook trait (prepare/run), HookContext, ScriptletMode, HookChain
 │   ├── extraction/             File extraction and config-file handling
 │   │   ├── mod.rs              FileExtractionHook
 │   │   ├── backup.rs           .pacnew/.pacsave and stale-file cleanup
@@ -163,7 +163,7 @@ src/
 │   ├── prepare.rs              Pre-flight validation and permissions
 │   ├── commit.rs               Commit, parallel batch, version writing
 │   ├── execute.rs              Per-operation filesystem execution
-│   ├── fast_install.rs         Parallel pure-install extraction
+│   ├── fast_install.rs         Parallel install/safe-upgrade extraction
 │   ├── accessors.rs            Logging and state accessors
 │   └── tests.rs                Transaction unit/e2e tests
 ├── alpm_hooks/                 pacman `.hook` compatibility
@@ -287,7 +287,7 @@ It is intentionally dependency-light (`xpm-core` imports it as
 | Add or rename a CLI flag | `crates/xpm/src/cli/args/`, then the command module |
 | Change how a pacman flag maps to xpm | `crates/xpm/src/pacman_compat/flags.rs` and `build/` |
 | Change installation planning/order | `crates/xpm/src/commands/install/`, `commands/installed.rs` |
-| Change package extraction, `.pacnew`/`.pacsave` | `crates/xpm-core/src/hooks/extraction.rs`, `fsutil.rs` |
+| Change package extraction, `.pacnew`/`.pacsave` | `crates/xpm-core/src/hooks/extraction/`, `fsutil.rs` |
 | Change `.INSTALL` scriptlet execution | `crates/xpm-core/src/hooks/scriptlet.rs` |
 | Change commit/rollback behavior | `crates/xpm-core/src/transaction/` |
 | Change pacman `.hook` compatibility | `crates/xpm-core/src/alpm_hooks/` |
@@ -324,8 +324,9 @@ them is a dedicated change with its own tests, not a mechanical split:
 
 - Unit tests live next to the module as `tests.rs` (or a `tests/` folder).
 - Integration tests live in `crates/xpm/tests/`. Single-file suites stay as
-  `*.rs`; grouped suites use `<name>/main.rs` plus feature modules, so the
-  test target name and the shared fixture stay stable:
+  `*.rs` (`cli_repo_journey.rs`, `cli_local_package.rs`, `cli_help.rs`);
+  grouped suites use `<name>/main.rs` plus feature modules, so the test target
+  name and the shared fixture stay stable:
   - `cli_journey/{rollback,hooks,diff_history}.rs`
   - `cli_pacman_compat_flags/{sync_query,files_cache,upgrade}.rs`
   - `cli_query_repair/{query,check,mark}.rs`
