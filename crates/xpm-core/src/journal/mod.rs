@@ -5,7 +5,7 @@
 //! filesystem and finalized after the commit, so a crash leaves a `running`
 //! entry with the intended operations. `xpm history` reads it back and the
 //! provisioning payload (`x gen`) consumes it to align generations with xpm
-//! transactions. See `docs/GENERATIONS.md`.
+//! transactions. See `docs/en/generations.md`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

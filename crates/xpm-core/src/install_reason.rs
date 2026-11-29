@@ -4,7 +4,7 @@
 //! (user-requested) or `dep` (pulled in as a dependency). `xpm upgrade`
 //! preserves the previous value. A missing file counts as `explicit`, so
 //! packages installed before this metadata existed keep working.
-//! See `docs/GENERATIONS.md` section 4.
+//! See `docs/en/generations.md` section 4.
 
 use std::fs;
 use std::path::Path;

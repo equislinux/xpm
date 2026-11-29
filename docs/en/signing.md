@@ -2,8 +2,8 @@
 
 This guide covers the signed `[x]`/native `.xp` repository, keyring setup and
 signature troubleshooting. The canonical command reference is
-[`CLI.md`](CLI.md); configuration details are in
-[`en/usage.md`](en/usage.md).
+[`CLI.md`](cli.md); configuration details are in
+[`usage.md`](usage.md).
 
 xpm verifies detached OpenPGP signatures through the system `gpg` binary and
 the configured keyring/keyboxd. `sig_level` and `database_sig_level` control
@@ -111,7 +111,8 @@ sudo xpm install xpkg
 
 ## See also
 
-- [`CLI.md`](CLI.md)
-- [`en/usage.md`](en/usage.md) / [`es/usage.md`](es/usage.md)
-- [`en/architecture.md`](en/architecture.md) (signature and keyring design)
-- [`FETCH_TARGETS.md`](FETCH_TARGETS.md)
+- [`CLI.md`](cli.md)
+- [`usage.md`](usage.md) / [`usage.md`](../es/usage.md)
+- [`signing.md`](../es/signing.md) (Spanish version)
+- [`architecture.md`](architecture.md) (signature and keyring design)
+- [`fetch-targets.md`](fetch-targets.md)

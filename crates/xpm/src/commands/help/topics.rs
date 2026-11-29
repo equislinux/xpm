@@ -37,7 +37,7 @@ PACMAN ALIASES:
     Qk → check    D → mark       T → deptest
 
 DOCUMENTATION:
-    Full CLI reference: docs/CLI.md
+    Full CLI reference: docs/en/cli.md
     Configuration:      /etc/xpm.conf
     User repos:         /etc/xpm.d/
 "#

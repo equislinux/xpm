@@ -16,23 +16,23 @@
 <ul>
     <li><strong>Core</strong>
         <ul>
-            <li><a href="docs/CLI.md">CLI reference</a> — commands, flags, environment variables and exit codes</li>
+            <li><a href="docs/en/cli.md">CLI reference</a> / <a href="docs/es/cli.md">Referencia CLI</a> — commands, flags, environment variables and exit codes</li>
             <li><a href="docs/en/usage.md">Usage (English)</a> / <a href="docs/es/usage.md">Uso (Español)</a></li>
             <li><a href="docs/en/architecture.md">Architecture (English)</a> / <a href="docs/es/architecture.md">Arquitectura (Español)</a></li>
             <li><a href="docs/en/overview-and-status.md">Overview and status</a> / <a href="docs/es/overview-and-status.md">Resumen y estado</a></li>
-            <li><a href="docs/en/module-map.md">Module map</a></li>
+            <li><a href="docs/en/module-map.md">Module map</a> / <a href="docs/es/module-map.md">Mapa de módulos</a></li>
         </ul>
     </li>
     <li><strong>Operations</strong>
         <ul>
-            <li><a href="docs/INSTALL_AND_UPGRADE.md">Install and upgrade</a></li>
-            <li><a href="docs/SIGNING.md">Signed repositories and keyring</a></li>
-            <li><a href="docs/FETCH_TARGETS.md">Fetch targets and mirrors</a></li>
-            <li><a href="docs/GENERATIONS.md">Generations and snapshots</a></li>
-            <li><a href="docs/RESOLVER.md">Dependency resolver</a></li>
-            <li><a href="docs/INTEGRATION.md">Integration with xpkg and x-repo</a></li>
-            <li><a href="docs/INDEPENDENCE.md">Independence from pacman</a></li>
-            <li><a href="docs/XFETCH_FULL_FLOW.md">End-to-end fetch example</a></li>
+            <li><a href="docs/en/install-and-upgrade.md">Install and upgrade</a> / <a href="docs/es/install-and-upgrade.md">ES</a></li>
+            <li><a href="docs/en/signing.md">Signed repositories and keyring</a> / <a href="docs/es/signing.md">ES</a></li>
+            <li><a href="docs/en/fetch-targets.md">Fetch targets and mirrors</a> / <a href="docs/es/fetch-targets.md">ES</a></li>
+            <li><a href="docs/en/generations.md">Generations and snapshots</a> / <a href="docs/es/generations.md">ES</a></li>
+            <li><a href="docs/en/resolver.md">Dependency resolver</a> / <a href="docs/es/resolver.md">ES</a></li>
+            <li><a href="docs/en/integration.md">Integration with xpkg and x-repo</a> / <a href="docs/es/integration.md">ES</a></li>
+            <li><a href="docs/en/independence.md">Independence from pacman</a> / <a href="docs/es/independence.md">ES</a></li>
+            <li><a href="docs/en/xfetch-full-flow.md">End-to-end fetch example</a> / <a href="docs/es/xfetch-full-flow.md">ES</a></li>
         </ul>
     </li>
     <li><strong>Project</strong>
@@ -112,7 +112,7 @@ sudo install -Dm755 target/release/xpm /usr/local/bin/xpm
 <pre><code class="language-bash">sudo xpm sync                 # refresh repository metadata
 sudo xpm install &lt;package&gt;    # install a package and its dependencies
 sudo xpm upgrade              # upgrade the system
-xpm check --repair            # rebuild a corrupted local files manifest
+sudo xpm check --repair       # rebuild a corrupted local files manifest
 </code></pre>
 
 <p><code>xpm check --repair</code> rebuilds the <code>files</code> manifest from
@@ -124,7 +124,7 @@ for flags.</p>
 
 <p>Configuration lives in <code>/etc/xpm.conf</code> (TOML). The full example is
 <a href="etc/xpm.conf.example"><code>etc/xpm.conf.example</code></a>; command and
-configuration details are in the <a href="docs/CLI.md">CLI reference</a> and
+configuration details are in the <a href="docs/en/cli.md">CLI reference</a> and
 <a href="docs/en/usage.md">usage guide</a>.</p>
 
 <h2 align="center" id="security">Security</h2>
@@ -133,7 +133,7 @@ configuration details are in the <a href="docs/CLI.md">CLI reference</a> and
 <code>gpg</code> keyring. <code>sig_level</code> and <code>database_sig_level</code>
 control <code>required</code>/<code>optional</code>/<code>never</code>
 enforcement. Keyring setup and troubleshooting:
-<a href="docs/SIGNING.md"><code>docs/SIGNING.md</code></a>.</p>
+<a href="docs/en/signing.md"><code>docs/en/signing.md</code></a>.</p>
 
 <h2 align="center" id="status">Status</h2>
 
