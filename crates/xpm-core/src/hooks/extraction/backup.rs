@@ -93,7 +93,9 @@ pub(super) fn cleanup_stale_files(
         } else {
             remove_tracked_path(&target)?;
         }
-        prune_empty_ancestors(&target, context)?;
+        if !context.parallel_extraction {
+            prune_empty_ancestors(&target, context)?;
+        }
     }
 
     Ok(())

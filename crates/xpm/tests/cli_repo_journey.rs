@@ -349,3 +349,48 @@ fn sync_install_upgrade_with_pacnew_and_generations() {
     // The local database no longer tracks the package.
     assert!(!fixture.db_path.join("local/hello").exists());
 }
+#[test]
+fn invalid_signature_is_reported_before_package_metadata_is_parsed() {
+    let server = TestServer::start();
+    let fixture = Fixture::new(&server.base_url);
+    let arch = fixture.arch.clone();
+    let filename = format!("hello-1.0-1-{arch}.xp");
+    let pkg_url = format!("/x/{arch}/{filename}");
+    let sig_url = format!("{pkg_url}.sig");
+
+    fs::create_dir_all(fixture.db_path.join("sync")).expect("sync dir");
+    fs::write(
+        fixture.db_path.join("sync/test.db"),
+        build_db("hello", "1.0-1"),
+    )
+    .expect("sync db");
+    server.set(&pkg_url, b"this is not a package".to_vec());
+    server.set(&sig_url, b"this is not a signature".to_vec());
+
+    let gpg_dir = fixture._tmp.path().join("gnupg");
+    fs::create_dir_all(&gpg_dir).expect("gpg dir");
+    fs::write(
+        &fixture.config,
+        format!(
+            "[options]\nroot_dir = \"{}\"\ndb_path = \"{}\"\ncache_dir = \"{}\"\ngpg_dir = \"{}\"\nsig_level = \"required\"\ncolor = false\nparallel_downloads = 4\ncheck_space = false\nalpm_hooks = false\nshell_integration = false\nscriptlet_mode = \"skip\"\n\n[[repo]]\nname = \"test\"\nserver = [\"{}/x/$arch\"]\nsig_level = \"required\"\ndatabase_sig_level = \"required\"\n",
+            fixture.root.display(),
+            fixture.db_path.display(),
+            fixture.root.join("var/cache/xpm/pkg").display(),
+            gpg_dir.display(),
+            server.base_url,
+        ),
+    )
+    .expect("config");
+
+    let install = fixture.run(&["install", "hello"]);
+    assert!(!install.status.success(), "install must fail");
+    let stderr = String::from_utf8_lossy(&install.stderr);
+    assert!(
+        stderr.contains("signature verification failed"),
+        "signature error must win: {stderr}"
+    );
+    assert!(
+        !stderr.contains("metadata"),
+        "metadata must not be parsed for an invalid signature: {stderr}"
+    );
+}

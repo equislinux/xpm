@@ -5,11 +5,11 @@ use super::*;
 impl Transaction {
     /// Execute the transaction: write changes to filesystem.
     ///
-    /// Pure installs without `.INSTALL` scriptlets and without shell shims are
-    /// independent: their hook chains touch separate package directories and
-    /// files already checked for conflicts. They are extracted in parallel in
-    /// consecutive batches; upgrades, removals and scriptlet packages remain
-    /// strictly sequential to preserve lifecycle ordering.
+    /// Safe installs and (when opt-in) safe upgrades are independent: their
+    /// hook chains touch separate package directories and files already
+    /// checked for conflicts. They are extracted in parallel in consecutive
+    /// batches; removals, scriptlet packages and upgrades with configuration
+    /// backups remain sequential to preserve lifecycle ordering.
     pub fn commit(&mut self) -> XpmResult<()> {
         if self.state != TransactionState::Prepared {
             return Err(XpmError::Package(
@@ -45,11 +45,11 @@ impl Transaction {
         let mut index = 0;
         while index < total {
             let op = &operations[index];
-            if self.fast_install_metadata(op).is_some() {
+            if self.parallel_operation_metadata(op).is_some() {
                 let mut batch = Vec::new();
                 while index < total {
                     let candidate = &operations[index];
-                    let Some(metadata) = self.fast_install_metadata(candidate) else {
+                    let Some(metadata) = self.parallel_operation_metadata(candidate) else {
                         break;
                     };
                     batch.push((candidate.clone(), metadata));
@@ -57,14 +57,28 @@ impl Transaction {
                 }
                 self.commit_parallel_batch(&batch)?;
                 for (op, _) in &batch {
-                    if let TransactionOp::Install {
-                        pkg_name,
-                        pkg_version,
-                        ..
-                    } = op
-                    {
-                        self.write_version(pkg_name, pkg_version)?;
-                        self.log(&format!("installed {} {}", pkg_name, pkg_version))?;
+                    match op {
+                        TransactionOp::Install {
+                            pkg_name,
+                            pkg_version,
+                            ..
+                        } => {
+                            self.write_version(pkg_name, pkg_version)?;
+                            self.log(&format!("installed {} {}", pkg_name, pkg_version))?;
+                        }
+                        TransactionOp::Upgrade {
+                            pkg_name,
+                            old_version,
+                            new_version,
+                            ..
+                        } => {
+                            self.write_version(pkg_name, new_version)?;
+                            self.log(&format!(
+                                "upgraded {} {} -> {}",
+                                pkg_name, old_version, new_version
+                            ))?;
+                        }
+                        TransactionOp::Remove { .. } => {}
                     }
                     if let Some(progress) = &operation_progress {
                         progress.advance();
@@ -128,21 +142,55 @@ impl Transaction {
         Ok(())
     }
 
-    /// Metadata for a pure install that can safely be extracted in parallel.
-    pub(super) fn fast_install_metadata(&self, op: &TransactionOp) -> Option<Arc<PackageMetadata>> {
+    /// Metadata for an operation that can safely be extracted in parallel.
+    ///
+    /// Installs keep their existing behavior. Upgrades join only when the
+    /// opt-in flag is enabled and the package has neither a scriptlet nor any
+    /// configuration backup (new or old), so `.pacnew`/`.pacsave` handling and
+    /// lifecycle ordering cannot interleave.
+    pub(super) fn parallel_operation_metadata(
+        &self,
+        op: &TransactionOp,
+    ) -> Option<Arc<PackageMetadata>> {
         if self.shell_integration || self.hooks_chain.is_none() {
             return None;
         }
-        let TransactionOp::Install { pkg_file, .. } = op else {
-            return None;
-        };
-        let metadata = self.metadata_cache.get(pkg_file)?;
-        // Any .INSTALL scriptlet keeps the package on the sequential path:
-        // pre/post hooks and package order must remain observable.
-        if metadata.install_script.is_some() {
-            return None;
+        match op {
+            TransactionOp::Install { pkg_file, .. } => {
+                let metadata = self.metadata_cache.get(pkg_file)?;
+                // A .INSTALL scriptlet keeps the package on the sequential
+                // path so pre/post hooks and package order remain observable.
+                // In skip mode the scriptlets are never executed, so
+                // extraction can be batched with the other pure installs.
+                if metadata.install_script.is_some() && self.scriptlet_mode != ScriptletMode::Skip {
+                    return None;
+                }
+                Some(metadata.clone())
+            }
+            TransactionOp::Upgrade {
+                pkg_name,
+                new_pkg_file,
+                ..
+            } => {
+                if !self.parallel_upgrade_extract {
+                    return None;
+                }
+                let metadata = self.metadata_cache.get(new_pkg_file)?;
+                if metadata.install_script.is_some() && self.scriptlet_mode != ScriptletMode::Skip {
+                    return None;
+                }
+                if !metadata.meta.backup.is_empty() {
+                    return None;
+                }
+                let old_backups =
+                    crate::local_db::read_backup_list(&self.local_db_dir, pkg_name).ok()?;
+                if !old_backups.is_empty() {
+                    return None;
+                }
+                Some(metadata.clone())
+            }
+            TransactionOp::Remove { .. } => None,
         }
-        Some(metadata.clone())
     }
 
     /// Extract a batch of pure installs using all available cores (capped).
@@ -158,7 +206,7 @@ impl Transaction {
         let workers = extraction_workers(batch.len());
         if workers <= 1 {
             for (op, metadata) in batch {
-                run_fast_install(self, hooks, op, metadata)?;
+                run_parallel_operation(self, hooks, op, metadata)?;
             }
             return Ok(());
         }
@@ -169,6 +217,7 @@ impl Transaction {
         let local_db_dir = self.local_db_dir.clone();
         let save_configs = self.save_configs;
         let scriptlet_mode = self.scriptlet_mode;
+        let transaction_paths = self.transaction_paths.clone();
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| loop {
@@ -176,12 +225,13 @@ impl Transaction {
                     let Some((op, metadata)) = batch.get(index) else {
                         break;
                     };
-                    let result = run_fast_install_parts(
+                    let result = run_parallel_operation_parts(
                         hooks,
                         &root_dir,
                         &local_db_dir,
                         save_configs,
                         scriptlet_mode,
+                        transaction_paths.clone(),
                         op,
                         metadata,
                     );
@@ -202,7 +252,7 @@ impl Transaction {
             .unwrap_or_else(|poison| poison.into_inner());
         if let Some(err) = errors {
             return Err(XpmError::Transaction(format!(
-                "parallel install failed: {err}"
+                "parallel extraction failed: {err}"
             )));
         }
         Ok(())

@@ -32,9 +32,14 @@ pub(super) fn cmd_upgrade(
     }
 
     // Always refresh sync databases first (equivalent to pacman -Syu behavior).
-    cmd_sync(config, &cli::SyncArgs { force: false })?;
+    // `upgrade` only needs `<repo>.db`; the much larger `.files` database is
+    // fetched on demand by `xpm sync`/`xpm -Fy` or file queries.
+    cmd_sync_with_options(config, &cli::SyncArgs { force: false }, false)?;
 
-    let Some(plan) = plan::build(config, args, no_confirm)? else {
+    let local_db_dir = config.options.db_path.join("local");
+    let snapshot = InstalledSnapshot::load_for_upgrade(&local_db_dir)?;
+
+    let Some(plan) = plan::build(config, args, no_confirm, &snapshot)? else {
         return Ok(());
     };
     if args.print {

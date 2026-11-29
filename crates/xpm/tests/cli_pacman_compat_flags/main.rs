@@ -250,9 +250,12 @@ fn build_repo_db(entries: &[Entry], files_only: bool) -> Vec<u8> {
                 entry.version,
                 std::env::consts::ARCH
             );
+            let package = build_package(std::env::consts::ARCH, entry);
             let mut desc = format!(
-                "%NAME%\n{}\n\n%VERSION%\n{}\n\n%FILENAME%\n{filename}\n",
-                entry.name, entry.version
+                "%NAME%\n{}\n\n%VERSION%\n{}\n\n%FILENAME%\n{filename}\n\n%SHA256SUM%\n{}\n",
+                entry.name,
+                entry.version,
+                sha256_hex(&package)
             );
             for dep in &entry.depends {
                 desc.push_str(&format!("\n%DEPENDS%\n{dep}\n"));

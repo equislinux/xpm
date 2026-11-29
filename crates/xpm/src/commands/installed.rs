@@ -33,29 +33,198 @@ pub(super) fn resolver_candidate(repo: &str, entry: &RepoEntry) -> PackageCandid
 }
 
 pub(super) fn load_installed_pkgs(local_db_dir: &Path) -> Result<Vec<depcheck::InstalledPkg>> {
-    let installed = read_installed_versions(local_db_dir)?;
-    let mut packages = Vec::with_capacity(installed.len());
+    InstalledSnapshot::load(local_db_dir).map(|snapshot| snapshot.packages())
+}
 
-    for (name, version) in installed {
-        let depends = local_db::read_depends(local_db_dir, &name)?
-            .unwrap_or_default()
-            .into_iter()
-            .map(|dep| DepConstraint::parse(&dep))
-            .collect();
-        let provides = local_db::read_provides(local_db_dir, &name)?
-            .into_iter()
-            .map(|provide| DepConstraint::parse(&provide))
-            .collect();
-        packages.push(depcheck::InstalledPkg {
-            name: name.clone(),
-            version: Version::parse(&version),
-            depends,
-            provides,
-            reason: InstallReason::read(local_db_dir, &name),
-        });
+/// One-pass view of the local database metadata needed by transaction
+/// planning. Upgrades previously re-read versions, groups, reasons,
+/// dependencies and provides several times per command.
+pub(super) struct InstalledSnapshot {
+    versions: HashMap<String, String>,
+    depends: HashMap<String, Vec<String>>,
+    provides: HashMap<String, Vec<String>>,
+    groups: HashMap<String, Vec<String>>,
+    reasons: HashMap<String, InstallReason>,
+}
+
+struct SnapshotEntry {
+    name: String,
+    version: String,
+    depends: Vec<String>,
+    provides: Vec<String>,
+    groups: Vec<String>,
+    reason: InstallReason,
+}
+
+type SnapshotResults = Mutex<Vec<Option<Result<Option<SnapshotEntry>, String>>>>;
+
+fn read_snapshot_entry(
+    local_db_dir: &Path,
+    name: &str,
+    include_groups: bool,
+) -> Result<Option<SnapshotEntry>, String> {
+    let version_path = local_db_dir.join(name).join("version");
+    let version = match std::fs::read_to_string(&version_path) {
+        Ok(raw) => raw.trim().to_string(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(format!("failed to read {}: {err}", version_path.display()));
+        }
+    };
+    if version.is_empty() {
+        return Ok(None);
     }
 
-    Ok(packages)
+    let depends = local_db::read_depends(local_db_dir, name)
+        .map_err(|err| format!("failed to read depends for {name}: {err:#}"))?
+        .unwrap_or_default();
+    let provides = local_db::read_provides(local_db_dir, name)
+        .map_err(|err| format!("failed to read provides for {name}: {err:#}"))?;
+    let groups = if include_groups {
+        local_db::read_groups(local_db_dir, name)
+            .map_err(|err| format!("failed to read groups for {name}: {err:#}"))?
+    } else {
+        Vec::new()
+    };
+    let reason = InstallReason::read(local_db_dir, name);
+
+    Ok(Some(SnapshotEntry {
+        name: name.to_string(),
+        version,
+        depends,
+        provides,
+        groups,
+        reason,
+    }))
+}
+
+impl InstalledSnapshot {
+    pub(super) fn load(local_db_dir: &Path) -> Result<Self> {
+        Self::load_internal(local_db_dir, false)
+    }
+
+    /// Loads the extra group metadata needed by replacement/upgrade planning.
+    pub(super) fn load_for_upgrade(local_db_dir: &Path) -> Result<Self> {
+        Self::load_internal(local_db_dir, true)
+    }
+
+    fn load_internal(local_db_dir: &Path, include_groups: bool) -> Result<Self> {
+        let mut snapshot = Self {
+            versions: HashMap::new(),
+            depends: HashMap::new(),
+            provides: HashMap::new(),
+            groups: HashMap::new(),
+            reasons: HashMap::new(),
+        };
+
+        if !local_db_dir.exists() {
+            return Ok(snapshot);
+        }
+
+        let mut packages = Vec::new();
+        for entry in std::fs::read_dir(local_db_dir)
+            .with_context(|| format!("failed to read {}", local_db_dir.display()))?
+        {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            packages.push(entry.file_name().to_string_lossy().into_owned());
+        }
+
+        if packages.is_empty() {
+            return Ok(snapshot);
+        }
+
+        let workers = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(4)
+            .min(8)
+            .min(packages.len());
+        let results: SnapshotResults = Mutex::new((0..packages.len()).map(|_| None).collect());
+        let next = AtomicUsize::new(0);
+
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(name) = packages.get(index) else {
+                        break;
+                    };
+                    let result = read_snapshot_entry(local_db_dir, name, include_groups);
+                    if let Ok(mut slots) = results.lock() {
+                        slots[index] = Some(result);
+                    }
+                });
+            }
+        });
+
+        let results = results
+            .into_inner()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for result in results {
+            match result {
+                Some(Ok(Some(entry))) => {
+                    snapshot.versions.insert(entry.name.clone(), entry.version);
+                    snapshot.depends.insert(entry.name.clone(), entry.depends);
+                    snapshot.provides.insert(entry.name.clone(), entry.provides);
+                    if include_groups {
+                        snapshot.groups.insert(entry.name.clone(), entry.groups);
+                    }
+                    snapshot.reasons.insert(entry.name, entry.reason);
+                }
+                Some(Ok(None)) => {}
+                Some(Err(err)) => anyhow::bail!(err),
+                None => anyhow::bail!("snapshot worker did not report a result"),
+            }
+        }
+
+        Ok(snapshot)
+    }
+
+    pub(super) fn versions(&self) -> &HashMap<String, String> {
+        &self.versions
+    }
+
+    pub(super) fn groups(&self, name: &str) -> &[String] {
+        self.groups.get(name).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub(super) fn reason(&self, name: &str) -> Option<InstallReason> {
+        self.reasons.get(name).copied()
+    }
+
+    pub(super) fn packages(&self) -> Vec<depcheck::InstalledPkg> {
+        let mut packages = Vec::with_capacity(self.versions.len());
+        for (name, version) in &self.versions {
+            packages.push(depcheck::InstalledPkg {
+                name: name.clone(),
+                version: Version::parse(version),
+                depends: self
+                    .depends
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|dep| DepConstraint::parse(&dep))
+                    .collect(),
+                provides: self
+                    .provides
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|provide| DepConstraint::parse(&provide))
+                    .collect(),
+                reason: self
+                    .reasons
+                    .get(name)
+                    .copied()
+                    .unwrap_or(InstallReason::Explicit),
+            });
+        }
+        packages
+    }
 }
 
 pub(super) fn assume_installed_pkgs(

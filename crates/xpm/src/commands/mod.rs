@@ -9,6 +9,7 @@ mod bootstrap;
 mod build;
 mod check;
 mod common;
+mod download;
 mod file_db;
 mod help;
 mod history;
@@ -51,9 +52,9 @@ use xpm_core::replace::matches_ignore_group;
 use xpm_core::repo::RepoManager;
 use xpm_core::repo_db::{merge_files_db, parse_sync_db_cached, RepoEntry};
 use xpm_core::repo_sync::{
-    download_first_available, download_first_available_checked, download_first_available_tracked,
-    package_download_candidates, sync_repo_databases, verify_remote_signature,
-    verify_remote_signature_any, verify_sha256,
+    download_first_available_checked, download_first_available_tracked,
+    package_download_candidates, sync_repo_databases_with_options, verify_remote_signature_any,
+    verify_sha256, SyncOptions,
 };
 use xpm_core::resolver::{
     assume_installed_candidates, resolve_closure, resolve_closure_with_installed, DepConstraint,
@@ -76,13 +77,13 @@ use install::cmd_install;
 use installed::{
     assume_installed_pkgs, check_transaction_file_conflicts, install_target,
     load_installed_candidates, load_installed_pkgs, read_installed_versions,
-    read_latest_remote_entries, resolver_candidate, target_manifest,
+    read_latest_remote_entries, resolver_candidate, target_manifest, InstalledSnapshot,
 };
 use misc::{cmd_deptest, cmd_mark};
 use query::{cmd_files, cmd_info, cmd_query, cmd_search};
 use remove::cmd_remove;
 use repo::{cmd_clean, cmd_groups, cmd_import_pacman, cmd_list, cmd_repo};
-use sync::{cmd_sync, read_all_sync_entries, sync_repositories};
+use sync::{cmd_sync, cmd_sync_with_options, read_all_sync_entries, sync_repositories};
 use transaction::{
     commit_transaction, hook_paths_for_removals, hook_paths_from_targets, journal_dir,
     open_transaction, reconcile_transactions,

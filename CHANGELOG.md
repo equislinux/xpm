@@ -2,16 +2,51 @@
 
 All notable changes to this project are documented in this file.
 
-## [2026-11-27]
+## [0.1.1] - 2026-11-28
+
+### Performance
+
+- `upgrade` now downloads packages, verifies signatures and reads package
+  metadata in parallel; the transaction commit keeps its original order.
+- Checksum-valid cache entries and cached `.sig` files are reused. A failed
+  cached signature triggers one fresh download before aborting.
+- SHA-256 validation streams files instead of loading them into memory, and
+  cached checksums are verified in parallel.
+- Repository sync uses ETag/`If-None-Match` (304), downloads `.db` and `.files`
+  concurrently, and skips `.files` in the internal sync performed by
+  `upgrade`. `--force` now bypasses validators.
+- `install` parses remote package metadata in parallel, and packages with
+  `.INSTALL` join the parallel extraction batch when scriptlets are skipped.
+- `InstalledSnapshot` and per-repository `.db` parsing now run in parallel.
+- `xpm check`/`-Qk` verifies packages in parallel, and filesystem conflict
+  checks stat targets concurrently.
+- New opt-in `parallel_upgrade_extract` setting batches safe upgrades (no
+  scriptlets and no configuration backups) while keeping the sequential path
+  for anything else.
+- Successful signature verifications are cached per package/signature/keyring
+  identity, avoiding repeated `gpg` processes for unchanged artifacts. The
+  package SHA-256 already checked by the prefetch is reused instead of hashing
+  the package again.
+- Package resolution and file-conflict detection use indexes instead of
+  repeated linear scans, and upgrades read the local database once per phase.
 
 ### Fixed
 
-- Package metadata is now written atomically inside the transaction and
-  interrupted (`running`) journals are reconciled from the package cache on
-  the next run; upgrade reverse-dependency checks only cover packages affected
-  by the transaction.
-
-## [Unreleased] - 2026-11-26
+- A conditional `304` is only trusted after the local `.db`/`.files` SHA-256
+  matches the checksum recorded when the file was verified.
+- Repository validators are tied to the mirror that produced them; switching
+  mirrors forces a full download instead of reusing another mirror's ETag.
+- A `.db` update marks `.files` as stale, and file queries refresh it
+  automatically before answering.
+- A parallel `.files` download is published only after the matching `.db` is
+  valid; a failed `.db` leaves the previous file list untouched.
+- An invalid package signature is reported before package metadata is parsed,
+  so a corrupt archive cannot mask the signature error.
+- 2026-11-28: fixed upgrade metadata staging so a failed write preserves the previous payload and recorded version (Dex_CS, PR #93).
+- Package metadata is written atomically inside the transaction and interrupted
+  (`running`) journals are reconciled from the package cache on the next run.
+- Upgrade reverse-dependency checks only cover packages affected by the
+  transaction.
 
 ### Changed
 
@@ -28,7 +63,8 @@ All notable changes to this project are documented in this file.
   `alpm_hooks/`, `pacman_conf/`, `depcheck/`, `conflict/`, `resolver/plan/`,
   `repo_sync/`, `repo_db/`, `local_db/`, `config/`, `check/`, `query/`,
   `journal/`, `replace/` and `package/reader/`.
-- Split `xpm-makepkg` chroot handling into `chroot/{template,clone,prepare,mounts,run,cleanup,util}`.
+- Split `xpm-makepkg` chroot handling into
+  `chroot/{template,clone,prepare,mounts,run,cleanup,util}`.
 - Split `xpm-progress` into `render`, `settings`, `parallel`, `operation` and
   `phase` modules.
 - Moved inline unit tests into `tests.rs`/`tests/` next to the module they
@@ -51,6 +87,7 @@ All notable changes to this project are documented in this file.
 
 ### Documentation
 
+- Added `ACKNOWLEDGMENTS.md` and a project attribution appendix to `LICENSE`.
 - Updated `docs/en/architecture.md`, `docs/en/usage.md`,
   `docs/en/overview-and-status.md` and `docs/GENERATIONS.md` to match the new
   layout.
@@ -60,7 +97,7 @@ All notable changes to this project are documented in this file.
 
 ### Validation
 
-- `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test --workspace` (486 tests) and `scripts/ci-local.sh` pass.
-- No functional changes are intended; this branch is a structural
-  modularization only.
+- `scripts/ci-local.sh`, `cargo test --workspace` (506 tests), clippy, release
+  build and local install/upgrade sandboxes pass.
+- The structural refactor was validated with 486 tests at the time and
+  introduced no functional changes.

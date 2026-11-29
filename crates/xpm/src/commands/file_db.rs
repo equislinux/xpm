@@ -31,6 +31,18 @@ pub(super) fn cmd_file_db(config: &XpmConfig, args: &cli::FilesDbArgs) -> Result
     }
 
     let sync_dir = config.options.db_path.join("sync");
+    if args.refresh == 0 {
+        let stale = sync_repositories(config, args.repo.as_deref())?
+            .iter()
+            .any(|repo| xpm_core::repo_sync::files_database_dirty(&sync_dir, &repo.name));
+        if stale {
+            println!(":: File database is stale; refreshing...");
+            if let Err(err) = cmd_sync_with_options(config, &cli::SyncArgs { force: false }, true) {
+                eprintln!("xpm: warning: could not refresh the stale file database: {err}");
+            }
+        }
+    }
+
     let mut entries: Vec<(String, RepoEntry)> = Vec::new();
     for repo in sync_repositories(config, args.repo.as_deref())? {
         let db_path = sync_dir.join(format!("{}.db", repo.name));

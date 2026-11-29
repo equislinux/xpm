@@ -85,7 +85,7 @@ The versioning convention in the repo roadmap is:
 | `v0.8.0` | Phases 6-7 complete (security + transactions) |
 | `v1.0.0` | Phase 8 complete (benchmarked, tested, production-ready) |
 
-The `Cargo.toml` currently reports version `0.1.0`.
+The `Cargo.toml` currently reports version `0.1.1`.
 
 ## About the command state
 

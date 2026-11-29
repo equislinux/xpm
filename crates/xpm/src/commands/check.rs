@@ -53,9 +53,39 @@ pub(super) fn cmd_check(config: &XpmConfig, args: &cli::CheckArgs) -> Result<()>
     }
 
     let mut failed = false;
-    for name in &targets {
-        match check::check_package(&config.options.root_dir, &local_db_dir, name, args.full) {
-            Ok(report) => {
+    let workers = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(targets.len());
+    let results: Mutex<Vec<Option<Result<check::PackageCheck, String>>>> =
+        Mutex::new((0..targets.len()).map(|_| None).collect());
+    let next = AtomicUsize::new(0);
+
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(name) = targets.get(index) else {
+                    break;
+                };
+                let result =
+                    check::check_package(&config.options.root_dir, &local_db_dir, name, args.full)
+                        .map_err(|err| format!("{err:#}"));
+                if let Ok(mut slots) = results.lock() {
+                    slots[index] = Some(result);
+                }
+            });
+        }
+    });
+
+    let results = results
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner());
+    for (index, result) in results.into_iter().enumerate() {
+        let name = &targets[index];
+        match result {
+            Some(Ok(report)) => {
                 for path in &report.missing {
                     println!("warning: {name}: {path} (missing)");
                 }
@@ -85,8 +115,12 @@ pub(super) fn cmd_check(config: &XpmConfig, args: &cli::CheckArgs) -> Result<()>
                     failed = true;
                 }
             }
-            Err(err) => {
-                eprintln!("error: {name}: {err:#}");
+            Some(Err(err)) => {
+                eprintln!("error: {name}: {err}");
+                failed = true;
+            }
+            None => {
+                eprintln!("error: {name}: check worker did not report a result");
                 failed = true;
             }
         }

@@ -19,6 +19,7 @@ fn test_context(op_type: OperationType) -> (TempDir, TempDir, HookContext) {
         scriptlet_mode: ScriptletMode::Auto,
         metadata: None,
         transaction_paths: None,
+        parallel_extraction: false,
         reason: InstallReason::Explicit,
         origin: None,
     };
@@ -466,6 +467,7 @@ fn install_v1(root: &Path, db: &Path, version: &str, files: &[(&str, &[u8])], ba
         scriptlet_mode: ScriptletMode::Auto,
         metadata: None,
         transaction_paths: None,
+        parallel_extraction: false,
         reason: InstallReason::Explicit,
         origin: None,
     };
@@ -486,6 +488,7 @@ fn upgrade_context(root: &Path, db: &Path, pkg: PathBuf, from: &str, to: &str) -
         scriptlet_mode: ScriptletMode::Auto,
         metadata: None,
         transaction_paths: None,
+        parallel_extraction: false,
         reason: InstallReason::Explicit,
         origin: None,
     }
@@ -645,6 +648,7 @@ fn remove_keeps_modified_config_as_pacsave() {
         scriptlet_mode: ScriptletMode::Auto,
         metadata: None,
         transaction_paths: None,
+        parallel_extraction: false,
         reason: InstallReason::Explicit,
         origin: None,
     };
@@ -684,6 +688,7 @@ fn remove_nosave_deletes_modified_config() {
         scriptlet_mode: ScriptletMode::Auto,
         metadata: None,
         transaction_paths: None,
+        parallel_extraction: false,
         reason: InstallReason::Explicit,
         origin: None,
     };
@@ -722,6 +727,7 @@ fn remove_unmodified_config_deletes_it() {
         scriptlet_mode: ScriptletMode::Auto,
         metadata: None,
         transaction_paths: None,
+        parallel_extraction: false,
         reason: InstallReason::Explicit,
         origin: None,
     };

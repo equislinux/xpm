@@ -501,3 +501,43 @@ fn conflicts_are_sorted_by_path_then_target() {
         vec![rooted(temp.path(), "a"), rooted(temp.path(), "z"),]
     );
 }
+
+#[test]
+fn three_targets_sharing_a_file_report_every_pair() {
+    let temp = TempDir::new().expect("tempdir");
+
+    let conflicts = check_file_conflicts(
+        temp.path(),
+        &[],
+        &[
+            target("a", &["usr/bin/probe"]),
+            target("b", &["usr/bin/probe"]),
+            target("c", &["usr/bin/probe"]),
+        ],
+        &overwrite(&[]),
+    )
+    .expect("check conflicts");
+
+    assert_eq!(conflicts.len(), 3, "{conflicts:?}");
+    assert!(conflicts
+        .iter()
+        .all(|conflict| conflict.kind == ConflictKind::TargetTarget));
+}
+
+#[test]
+fn file_and_directory_spellings_conflict_once_per_target_pair() {
+    let temp = TempDir::new().expect("tempdir");
+
+    let conflicts = check_file_conflicts(
+        temp.path(),
+        &[],
+        &[target("a", &["foo", "foo/"]), target("b", &["foo", "foo/"])],
+        &overwrite(&[]),
+    )
+    .expect("check conflicts");
+
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert_eq!(conflicts[0].kind, ConflictKind::TargetTarget);
+    assert_eq!(conflicts[0].target, "a");
+    assert_eq!(conflicts[0].other_target.as_deref(), Some("b"));
+}

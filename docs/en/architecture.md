@@ -11,7 +11,7 @@ The repository is a Cargo workspace with four members:
 
 ```
 xpm/
-├── Cargo.toml                  # workspace root (resolver 2, shared deps, version 0.1.0)
+├── Cargo.toml                  # workspace root (resolver 2, shared deps, version 0.1.1)
 ├── crates/
 │   ├── xpm/                    # binary crate — CLI frontend
 │   │   └── src/
@@ -285,7 +285,7 @@ provides a package wins); within a repository, mirrors are tried in order until 
 | CLI | `clap` 4 |
 | Serialization | `serde` 1, `toml` 0.8 |
 | Errors | `anyhow` 1, `thiserror` 2 |
-| Resolution | `resolvo` 0.10, `itertools` 0.14 |
+| Resolution | `resolvo` 0.10 |
 | Archive/compression | `tar` 0.4, `zstd` 0.13, `flate2` 1, `xz2` 0.1 |
 | Crypto | `sha2` 0.10, `sequoia-openpgp` 1 (rust crypto, no default C features) |
 | Logging | `tracing` 0.1, `tracing-subscriber` 0.3 |

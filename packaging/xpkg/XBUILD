@@ -1,7 +1,7 @@
 [package]
 name = "xpm"
-version = "0.1.0"
-release = 32
+version = "0.1.1"
+release = 1
 description = "Modern Rust-based package manager for X Distribution"
 url = "https://github.com/equislinux/xpm"
 license = ["GPL-3.0-or-later"]
@@ -33,5 +33,6 @@ cd \"$SRCDIR/xpm-src\"
 install -Dm755 \"target/release/xpm\" \"$PKGDIR/usr/bin/xpm\"
 install -Dm644 LICENSE \"$PKGDIR/usr/share/licenses/xpm/LICENSE\"
 install -Dm644 README.md \"$PKGDIR/usr/share/doc/xpm/README.md\"
+install -Dm644 ACKNOWLEDGMENTS.md \"$PKGDIR/usr/share/doc/xpm/ACKNOWLEDGMENTS.md\"
 install -Dm644 etc/xpm.conf.example \"$PKGDIR/usr/share/xpm/xpm.conf.example\"
 """

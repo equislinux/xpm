@@ -139,12 +139,46 @@ pub(super) fn download_with_retries(
     timeout: Option<Duration>,
     warn: bool,
 ) -> XpmResult<()> {
+    download_with_retries_outcome(
+        url,
+        dest,
+        retries,
+        show_progress,
+        progress,
+        expected_sha256,
+        timeout,
+        warn,
+        None,
+    )
+    .map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn download_with_retries_outcome(
+    url: &str,
+    dest: &Path,
+    retries: u32,
+    show_progress: bool,
+    progress: Option<&ParallelDownloadProgress>,
+    expected_sha256: Option<&str>,
+    timeout: Option<Duration>,
+    warn: bool,
+    condition: Option<&DownloadCondition>,
+) -> XpmResult<DownloadOutcome> {
     let attempts = retries.max(1);
     let mut last_error: Option<XpmError> = None;
 
     for attempt in 1..=attempts {
-        match download_once(url, dest, show_progress, progress, expected_sha256, timeout) {
-            Ok(()) => return Ok(()),
+        match download_once_conditional(
+            url,
+            dest,
+            show_progress,
+            progress,
+            expected_sha256,
+            timeout,
+            condition,
+        ) {
+            Ok(outcome) => return Ok(outcome),
             Err(err) => {
                 if warn {
                     tracing::warn!(url, attempt, attempts, error = %err, "download attempt failed");

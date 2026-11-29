@@ -95,7 +95,7 @@ La convención de versiones del roadmap del repo es:
 | `v0.8.0` | Fases 6-7 completas (seguridad + transacciones) |
 | `v1.0.0` | Fase 8 completa (con benchmarks, testeado, listo para producción) |
 
-El `Cargo.toml` declara actualmente la versión `0.1.0`.
+El `Cargo.toml` declara actualmente la versión `0.1.1`.
 
 ## Sobre el estado de los comandos
 

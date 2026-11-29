@@ -5,7 +5,7 @@
 <p align="center">
     <img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg">
     <img alt="Rust" src="https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white">
-    <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-blue">
+    <img alt="Version" src="https://img.shields.io/badge/version-0.1.1-blue">
     <img alt="Tests" src="https://img.shields.io/badge/tests-local%20suite-2ea44f">
     <img alt="Status" src="https://img.shields.io/badge/Status-Active%20Development-2ea44f">
 </p>
@@ -234,7 +234,10 @@ rendering. <code>xpm-aur</code> uses <code>x</code> for <code>sync</code>/
 
 <p><code>xpm install</code> parses each package archive once for metadata, then
 extracts pure installs (no <code>.INSTALL</code> scriptlets) in parallel across
-available cores. Downloads and signature checks use up to
+available cores. With <code>--scriptlets=skip</code>, packages carrying
+<code>.INSTALL</code> also join the parallel batch. Safe upgrades join it only
+when <code>parallel_upgrade_extract = true</code> (no scriptlets or
+configuration backups). Downloads and signature checks use up to
 <code>parallel_downloads</code> workers (default 10). Progress is rendered per
 phase (download, verify, install/remove) so parallel workers do not interleave
 output and each phase has a distinct bar.</p>
@@ -516,7 +519,8 @@ sudo xpm install xpkg
 
 <h2 align="center" id="license">License</h2>
 
-<p>GPL-3.0-or-later. See <a href="LICENSE">LICENSE</a>.</p>
+<p>GPL-3.0-or-later. See <a href="LICENSE">LICENSE</a>.
+Contributors are acknowledged in <a href="ACKNOWLEDGMENTS.md">ACKNOWLEDGMENTS.md</a>.</p>
 
 <h2 align="center" id="command-cheatsheet">Command Cheatsheet</h2>
 

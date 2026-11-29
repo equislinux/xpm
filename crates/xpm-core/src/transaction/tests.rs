@@ -336,13 +336,13 @@ fn e2e_multiple_installs() {
     assert_eq!(tx.state(), TransactionState::Committed);
 }
 
-fn make_named_package(dir: &Path, name: &str, content: &[u8]) -> PathBuf {
-    let pkg_path = dir.join(format!("{name}-1.0-1-x86_64.xp"));
+fn make_named_package(dir: &Path, name: &str, version: &str, content: &[u8]) -> PathBuf {
+    let pkg_path = dir.join(format!("{name}-{version}-x86_64.xp"));
     let mut raw_tar = Vec::new();
     {
         let mut builder = tar::Builder::new(&mut raw_tar);
         let pkginfo = format!(
-            "pkgname = {name}\npkgver = 1.0-1\npkgdesc = {name}\narch = x86_64\nsize = {}\n",
+            "pkgname = {name}\npkgver = {version}\npkgdesc = {name}\narch = x86_64\nsize = {}\n",
             content.len()
         );
         let mut header = tar::Header::new_gnu();
@@ -369,6 +369,59 @@ fn make_named_package(dir: &Path, name: &str, content: &[u8]) -> PathBuf {
 }
 
 #[test]
+fn failed_upgrade_keeps_payload_and_version_consistent() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+    let old_package = make_named_package(&cache_dir, "demo", "1.0-1", b"old payload");
+    let new_package = make_named_package(&cache_dir, "demo", "2.0-1", b"new payload");
+    let payload = root.join("usr/bin/demo");
+    let version = local_db.join("demo/version");
+
+    {
+        let mut tx = Transaction::new(root.clone(), local_db.clone()).expect("create install");
+        tx.set_hooks(HookChain::default());
+        tx.add_install("demo".into(), "1.0-1".into(), old_package)
+            .expect("add install");
+        tx.prepare().expect("prepare install");
+        tx.commit().expect("install old version");
+    }
+    assert_eq!(
+        fs::read(&payload).expect("read old payload"),
+        b"old payload"
+    );
+    assert_eq!(fs::read_to_string(&version).expect("read version"), "1.0-1");
+
+    let mut tx = Transaction::new(root, local_db.clone()).expect("create upgrade");
+    tx.set_hooks(HookChain::default());
+    tx.add_upgrade("demo".into(), "1.0-1".into(), "2.0-1".into(), new_package)
+        .expect("add upgrade");
+    tx.prepare().expect("prepare upgrade");
+
+    // Force the version write to fail without changing the installed record.
+    let staged_version = local_db
+        .join("demo")
+        .join(format!(".version.{}.tmp", std::process::id()));
+    fs::create_dir(staged_version).expect("block version staging");
+    let error = tx
+        .commit()
+        .expect_err("upgrade must fail during registration");
+    assert!(
+        error.to_string().contains("hook 'local-db' failed"),
+        "{error}"
+    );
+    drop(tx);
+
+    let installed_version = fs::read_to_string(&version).expect("read version after failure");
+    let installed_payload = fs::read_to_string(&payload).expect("read payload after failure");
+    assert_eq!(
+        (installed_version.as_str(), installed_payload.as_str()),
+        ("1.0-1", "old payload"),
+        "a failed upgrade must preserve both the recorded version and the previous payload",
+    );
+}
+
+#[test]
 fn parallel_install_batch_extracts_every_package() {
     let (_tmp, root, local_db) = test_root();
     let cache_dir = root.join("var/cache/xpm");
@@ -378,7 +431,7 @@ fn parallel_install_batch_extracts_every_package() {
     let mut tx = Transaction::new(root.clone(), local_db.clone()).expect("create transaction");
     tx.set_hooks(HookChain::default());
     for name in packages {
-        let pkg = make_named_package(&cache_dir, name, name.as_bytes());
+        let pkg = make_named_package(&cache_dir, name, "1.0-1", name.as_bytes());
         let metadata = Arc::new(crate::package::read_metadata(&pkg).expect("metadata"));
         tx.cache_package_metadata(pkg.clone(), metadata);
         tx.add_install(name.to_string(), "1.0-1".to_string(), pkg)
@@ -396,6 +449,275 @@ fn parallel_install_batch_extracts_every_package() {
         assert!(
             local_db.join(name).join("version").is_file(),
             "{name} must be recorded in the local database"
+        );
+    }
+}
+#[test]
+fn scriptlet_packages_join_the_parallel_batch_when_scriptlets_are_skipped() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+
+    let pkg = make_named_package(&cache_dir, "scripted", "1.0-1", b"scripted");
+    let metadata = Arc::new(PackageMetadata {
+        meta: PackageMeta {
+            name: "scripted".to_string(),
+            version: "1.0".to_string(),
+            release: "1".to_string(),
+            ..PackageMeta::default()
+        },
+        buildinfo: None,
+        mtree: Vec::new(),
+        mtree_raw: None,
+        install_script: Some(b"post_install() { :; }".to_vec()),
+        files: Vec::new(),
+        backup_md5: std::collections::HashMap::new(),
+    });
+
+    let mut tx = Transaction::new(root, local_db).expect("create transaction");
+    tx.set_hooks(HookChain::default());
+    tx.cache_package_metadata(pkg.clone(), metadata);
+    tx.add_install("scripted".to_string(), "1.0-1".to_string(), pkg)
+        .expect("add install");
+    let op = tx.operations[0].clone();
+
+    tx.set_scriptlet_mode(ScriptletMode::Auto);
+    assert!(
+        tx.parallel_operation_metadata(&op).is_none(),
+        "auto mode must keep .INSTALL packages sequential"
+    );
+
+    tx.set_scriptlet_mode(ScriptletMode::Skip);
+    assert!(
+        tx.parallel_operation_metadata(&op).is_some(),
+        "skip mode must allow parallel extraction"
+    );
+}
+fn make_named_package_with_install(dir: &Path, name: &str) -> PathBuf {
+    let pkg_path = dir.join(format!("{name}-1.0-1-x86_64.xp"));
+    let mut raw_tar = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut raw_tar);
+        let pkginfo =
+            format!("pkgname = {name}\npkgver = 1.0-1\npkgdesc = {name}\narch = x86_64\n");
+        for (entry, data) in [
+            (".PKGINFO", pkginfo.as_bytes()),
+            (".INSTALL", b"post_install() { :; }\n".as_slice()),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(entry).unwrap();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_uid(0);
+            header.set_gid(0);
+            header.set_cksum();
+            builder.append(&header, data).unwrap();
+        }
+        let content = name.as_bytes();
+        let mut header = tar::Header::new_gnu();
+        header.set_path(format!("usr/bin/{name}")).unwrap();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o755);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_cksum();
+        builder.append(&header, content).unwrap();
+        builder.finish().unwrap();
+    }
+    std::fs::write(&pkg_path, zstd::encode_all(&raw_tar[..], 3).unwrap()).unwrap();
+    pkg_path
+}
+
+#[test]
+fn skip_mode_commits_scriptlet_packages_with_parallel_extraction() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+
+    let mut tx = Transaction::new(root.clone(), local_db.clone()).expect("create transaction");
+    tx.set_hooks(HookChain::default());
+    tx.set_scriptlet_mode(ScriptletMode::Skip);
+
+    for name in ["alpha", "scripted"] {
+        let pkg = if name == "scripted" {
+            make_named_package_with_install(&cache_dir, name)
+        } else {
+            make_named_package(&cache_dir, name, "1.0-1", name.as_bytes())
+        };
+        let metadata = Arc::new(crate::package::read_metadata(&pkg).expect("metadata"));
+        tx.cache_package_metadata(pkg.clone(), metadata);
+        tx.add_install(name.to_string(), "1.0-1".to_string(), pkg)
+            .expect("add install");
+    }
+
+    tx.prepare().expect("prepare");
+    tx.commit().expect("parallel commit with skip mode");
+
+    for name in ["alpha", "scripted"] {
+        assert!(
+            root.join(format!("usr/bin/{name}")).is_file(),
+            "{name} must be extracted"
+        );
+        assert!(
+            local_db.join(name).join("version").is_file(),
+            "{name} must be recorded"
+        );
+    }
+    let install = fs::read_to_string(local_db.join("scripted/install")).expect("install script");
+    assert!(install.contains("post_install"));
+}
+fn make_versioned_package(dir: &Path, name: &str, version: &str, content: &[u8]) -> PathBuf {
+    let pkg_path = dir.join(format!("{name}-{version}-x86_64.xp"));
+    let mut raw_tar = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut raw_tar);
+        let pkginfo =
+            format!("pkgname = {name}\npkgver = {version}\npkgdesc = {name}\narch = x86_64\n");
+        let mut header = tar::Header::new_gnu();
+        header.set_path(".PKGINFO").unwrap();
+        header.set_size(pkginfo.len() as u64);
+        header.set_mode(0o644);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_cksum();
+        builder.append(&header, pkginfo.as_bytes()).unwrap();
+
+        let mut header = tar::Header::new_gnu();
+        header.set_path(format!("usr/bin/{name}")).unwrap();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o755);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_cksum();
+        builder.append(&header, content).unwrap();
+        builder.finish().unwrap();
+    }
+    std::fs::write(&pkg_path, zstd::encode_all(&raw_tar[..], 3).unwrap()).unwrap();
+    pkg_path
+}
+
+fn upgrade_metadata(name: &str, backup: &[&str], scriptlet: bool) -> PackageMetadata {
+    PackageMetadata {
+        meta: PackageMeta {
+            name: name.to_string(),
+            version: "2.0".to_string(),
+            release: "1".to_string(),
+            backup: backup.iter().map(|entry| (*entry).to_string()).collect(),
+            ..PackageMeta::default()
+        },
+        buildinfo: None,
+        mtree: Vec::new(),
+        mtree_raw: None,
+        install_script: scriptlet.then(|| b"post_upgrade() { :; }".to_vec()),
+        files: Vec::new(),
+        backup_md5: std::collections::HashMap::new(),
+    }
+}
+
+#[test]
+fn safe_upgrade_parallel_extraction_is_opt_in_and_excludes_backups_or_scriptlets() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+    let pkg = make_versioned_package(&cache_dir, "safe", "2.0-1", b"v2");
+
+    let mut tx = Transaction::new(root, local_db).expect("create transaction");
+    tx.set_hooks(HookChain::default());
+    tx.cache_package_metadata(pkg.clone(), Arc::new(upgrade_metadata("safe", &[], false)));
+    tx.add_upgrade(
+        "safe".to_string(),
+        "1.0-1".to_string(),
+        "2.0-1".to_string(),
+        pkg.clone(),
+    )
+    .expect("add upgrade");
+    let op = tx.operations[0].clone();
+
+    assert!(
+        tx.parallel_operation_metadata(&op).is_none(),
+        "safe upgrades must stay sequential by default"
+    );
+    tx.set_parallel_upgrade_extract(true);
+    assert!(
+        tx.parallel_operation_metadata(&op).is_some(),
+        "safe upgrade should join the parallel batch when opted in"
+    );
+
+    tx.cache_package_metadata(
+        pkg.clone(),
+        Arc::new(upgrade_metadata("safe", &["etc/safe.conf"], false)),
+    );
+    assert!(
+        tx.parallel_operation_metadata(&op).is_none(),
+        "upgrades with configuration backups stay sequential"
+    );
+
+    tx.cache_package_metadata(pkg.clone(), Arc::new(upgrade_metadata("safe", &[], true)));
+    tx.set_scriptlet_mode(ScriptletMode::Auto);
+    assert!(
+        tx.parallel_operation_metadata(&op).is_none(),
+        "scriptlet packages stay sequential in auto mode"
+    );
+    tx.set_scriptlet_mode(ScriptletMode::Skip);
+    assert!(
+        tx.parallel_operation_metadata(&op).is_some(),
+        "scriptlet packages may join the batch when scriptlets are skipped"
+    );
+}
+
+#[test]
+fn safe_upgrades_extract_in_parallel_and_update_versions() {
+    let (_tmp, root, local_db) = test_root();
+    let cache_dir = root.join("var/cache/xpm");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+
+    let names = ["alpha", "beta"];
+    let mut install = Transaction::new(root.clone(), local_db.clone()).expect("install tx");
+    install.set_hooks(HookChain::default());
+    for name in names {
+        let pkg =
+            make_versioned_package(&cache_dir, name, "1.0-1", format!("{name} v1").as_bytes());
+        let metadata = Arc::new(crate::package::read_metadata(&pkg).expect("v1 metadata"));
+        install.cache_package_metadata(pkg.clone(), metadata);
+        install
+            .add_install(name.to_string(), "1.0-1".to_string(), pkg)
+            .expect("add install");
+    }
+    install.prepare().expect("prepare install");
+    install.commit().expect("commit install");
+    drop(install);
+
+    let mut upgrade = Transaction::new(root.clone(), local_db.clone()).expect("upgrade tx");
+    upgrade.set_hooks(HookChain::default());
+    upgrade.set_parallel_upgrade_extract(true);
+    let mut transaction_paths = std::collections::HashSet::new();
+    for name in names {
+        let pkg =
+            make_versioned_package(&cache_dir, name, "2.0-1", format!("{name} v2").as_bytes());
+        let metadata = Arc::new(crate::package::read_metadata(&pkg).expect("v2 metadata"));
+        upgrade.cache_package_metadata(pkg.clone(), metadata);
+        transaction_paths.insert(format!("usr/bin/{name}"));
+        upgrade
+            .add_upgrade(
+                name.to_string(),
+                "1.0-1".to_string(),
+                "2.0-1".to_string(),
+                pkg,
+            )
+            .expect("add upgrade");
+    }
+    upgrade.set_transaction_paths(Arc::new(transaction_paths));
+    upgrade.prepare().expect("prepare upgrade");
+    upgrade.commit().expect("commit upgrade");
+
+    for name in names {
+        assert_eq!(
+            fs::read_to_string(root.join(format!("usr/bin/{name}"))).expect("upgraded file"),
+            format!("{name} v2")
+        );
+        assert_eq!(
+            fs::read_to_string(local_db.join(name).join("version")).expect("version"),
+            "2.0-1"
         );
     }
 }

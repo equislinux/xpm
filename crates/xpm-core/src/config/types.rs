@@ -59,6 +59,8 @@ pub struct GeneralOptions {
     pub color: bool,
     /// Perform operations in parallel (number of threads).
     pub parallel_downloads: u32,
+    /// Extract safe upgrades in parallel (opt-in; no scriptlets or backups).
+    pub parallel_upgrade_extract: bool,
     /// Check available disk space before installing.
     pub check_space: bool,
     /// Execute pacman-style ALPM hooks around transactions.
@@ -122,6 +124,7 @@ impl Default for GeneralOptions {
             database_sig_level: None,
             color: true,
             parallel_downloads: 10,
+            parallel_upgrade_extract: false,
             check_space: true,
             alpm_hooks: true,
             shell_integration: false,
