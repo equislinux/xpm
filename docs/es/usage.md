@@ -1,7 +1,8 @@
 # xpm — Uso
 
-Referencia de uso completa del binario `xpm`, basada en `crates/xpm/src/cli.rs`,
-`crates/xpm/src/main.rs` y el README del proyecto.
+Referencia de uso completa del binario `xpm`, basada en `crates/xpm/src/cli/`,
+`crates/xpm/src/commands/` y el README del proyecto. Referencia de comandos:
+[`cli.md`](cli.md).
 
 ---
 
@@ -13,12 +14,18 @@ Estas flags las acepta cualquier subcomando.
 |------|-------|-------|-------------|
 | `--config` | `-c` | `PATH` | Ruta del archivo de configuración (por defecto `/etc/xpm.conf`) |
 | `--verbose` | `-v` | contador | Aumenta la verbosidad (`-v`, `-vv`, `-vvv`) |
-| `--no-confirm` | | | Omite los prompts de confirmación |
-| `--root` | | `PATH` | Directorio raíz de instalación alternativo |
-| `--dbpath` | | `PATH` | Directorio de base de datos alternativo |
+| `--no-confirm` | | | Omite los prompts de confirmación (alias `--noconfirm`) |
+| `--root` | `-r` | `PATH` | Directorio raíz de instalación alternativo |
+| `--sysroot` | | `PATH` | Opera sobre un sistema invitado montado |
+| `--dbpath` | `-b` | `PATH` | Directorio de base de datos alternativo |
 | `--cachedir` | | `PATH` | Directorio de caché alternativo |
 | `--no-color` | | | Desactiva la salida con color |
 | `--no-alpm-hooks` | | | Omite los `.hook` estilo ALPM en esta transacción |
+| `--shell-integration` | | | Activa shims en `~/.local/bin` para roots no-root |
+| `--no-shell-integration` | | | Desactiva la integración de shell (por defecto) |
+| `--scriptlets` | | `MODE` | `auto`, `skip` o `require` |
+| `--noscriptlet` | | | Alias de `--scriptlets skip` |
+| `--noprogressbar` | | | Desactiva el progreso (flag de compatibilidad) |
 
 La CLI está definida con `clap` y exige un subcomando (`arg_required_else_help = true`).
 
@@ -38,10 +45,17 @@ xpm Sy [OPTIONS]
 |------|-------|-------------|
 | `--force` | `-f` | Fuerza un refresh completo aunque las bases de datos parezcan al día |
 
-Nota de implementación: `cmd_sync` en `main.rs` lanza workers de sync por repositorio en chunks
+Nota de implementación: `cmd_sync` en `commands/sync.rs` lanza workers de sync por repositorio en chunks
 paralelos, prueba cada mirror configurado con reintentos, informa qué mirror respondió y luego
 parsea los `.db` / `.files` descargados para poder mostrar el recuento local de paquetes. Los
-fallos de sync remoto se avisan sin abortar toda la ejecución.
+fallos de sync remoto se recogen por repositorio; se intentan todos y el comando sale con error
+si alguno falló.
+
+El sync HTTP envía `ETag`/`If-Modified-Since`. Un `304` solo se acepta si el
+`.db`/`.files` local coincide con el SHA-256 guardado al verificarlo, y los validadores quedan
+asociados al mirror que los emitió. `.db` y `.files` se descargan en paralelo. Un `.db` nuevo
+marca `.files` como stale; `upgrade` omite `.files` en su sync interno y `file-db` lo refresca
+automáticamente. `--force` ignora los validadores.
 
 ### `install` — Instalar paquetes
 
@@ -59,9 +73,14 @@ xpm S <PACKAGES>... [OPTIONS]
 | `--download-only` | `-w` | Solo descarga los paquetes, sin instalarlos |
 | `--as-deps` | | Marca el paquete como instalado como dependencia |
 | `--as-explicit` | | Marca el paquete como instalado explícitamente |
-| `--no-optional` | | Omite las dependencias opcionales |
+| `--needed` | | Omite paquetes ya instalados en la misma versión |
+| `--no-optional` | | Flag de compatibilidad; las dependencias opcionales no se instalan automáticamente |
+| `--print` | `-p` | Imprime el plan resuelto sin descargar ni instalar |
+| `--overwrite` | | Permite archivos en conflicto que casen con PATTERN |
+| `--assume-installed` | | Asume `PKG=VER` instalado durante la resolución |
+| `--ignoregroup` | | Aceptado por compatibilidad; solo lo aplica `xpm upgrade` |
 
-Comportamiento (de `main.rs`): se cargan todas las bases sincronizadas configuradas y los
+Comportamiento (de `commands/install/`): se cargan todas las bases sincronizadas configuradas y los
 requisitos pedidos (`nombre` o `nombre=versión`) se resuelven con el solver SAT, que elige
 candidatos, respeta `depends`/`conflicts` y los `provides` sin versión, y devuelve el cierre en
 orden de dependencias. Cada paquete se descarga al directorio de caché, se comprueba contra un
@@ -86,6 +105,8 @@ xpm R <PACKAGES>... [OPTIONS]
 |------|-------|-------------|
 | `--recursive` | `-s` | Elimina también las dependencias no necesarias |
 | `--no-deps` | `-d` | Omite las comprobaciones de dependencias |
+| `--cascade` | | Elimina paquetes que dependen de los objetivos |
+| `--unneeded` | `-u` | Conserva objetivos aún requeridos por otro paquete |
 | `--nosave` | `-n` | Elimina también los archivos de configuración (purga) |
 
 El paquete debe estar registrado en la base de datos local (si no, xpm informa de que no está
@@ -104,12 +125,80 @@ xpm Su [OPTIONS]
 |------|-------|-------------|
 | `--force` | | Fuerza la reinstalación de paquetes ya al día |
 | `--ignore` | | Omite paquetes concretos (repetible, `--ignore <PKG>`) |
+| `--print` | `-p` | Imprime el plan sin descargar ni instalar |
+| `--download-only` | `-w` | Descarga sin confirmar la actualización |
+| `--overwrite` | | Permite archivos en conflicto que casen con PATTERN |
+| `--ignoregroup` | | Omite actualizaciones de paquetes del GROUP |
+| `--assume-installed` | | Asume `PKG=VER` instalado durante la resolución |
 
 `upgrade` refresca siempre primero las bases de datos (equivalente a `pacman -Syu`) y luego
 resuelve el cierre transitivo de los paquetes con versión más nueva, de modo que las dependencias
 nuevas o que ahora se requieren se instalan en la misma pasada. Los paquetes actualizados
 conservan su razón de instalación; las dependencias arrastradas se registran como deps. Sin
 paquetes instalados informa de que no hay nada que hacer.
+
+Con `parallel_upgrade_extract = true`, los upgrades seguros (sin scriptlet `.INSTALL` ni
+backups de configuración) se extraen en paralelo; el resto sigue secuencial.
+
+### `check` — Verificar o reparar archivos instalados
+
+Alias: `Qk`. El modo rápido comprueba que cada ruta del manifiesto `files`
+existe con el tipo correcto. `--full` verifica además hashes SHA-256 del
+`.MTREE`, modos y enlaces simbólicos. `--repair` reconstruye el manifiesto
+`files` desde el `.MTREE` guardado sin tocar los archivos instalados.
+
+```bash
+xpm check [--full] [PACKAGE...]
+xpm check --repair [PACKAGE...]
+xpm Qk [--full] [PACKAGE...]
+```
+
+| Flag | Descripción |
+|------|-------------|
+| `--full` | Verifica hashes, modos y enlaces |
+| `--repair` | Reconstruye `files` desde `.MTREE` (incompatible con `--full`) |
+
+`--repair` es la vía de recuperación cuando el manifiesto local de propiedad
+está corrupto o desincronizado.
+
+### `build` — Construir paquetes desde fuentes
+
+Construye un `PKGBUILD` con `xpm-makepkg` y recoge los artefactos. `DIR` es
+`.` por defecto; `--pkgdest` es `<DIR>/.xpm-packages` por defecto.
+
+```bash
+xpm build [DIR] [OPTIONS] [-- MAKEPKG_ARGS...]
+```
+
+Flags habituales: `--chroot`, `--chroot-dir PATH`, `--chroot-install PKG`,
+`--preinstall PKG`, `--nodeps`, `--chroot-refresh`, `--chroot-ttl DAYS`,
+`--nocheck`, `--clean`, `--install`, `--as-deps`, `--as-explicit`,
+`--json PATH`, `--pkgdest`, `--srcdest`, `--builddir`. Lo que va tras `--`
+se pasa a makepkg. La tabla completa está en [`cli.md`](cli.md).
+
+### `bootstrap` — Preparar un root vacío
+
+Prepara el root destino e instala el sistema base con xpm, sin pacman ni
+pacstrap. Los paquetes son `base-devel` por defecto; el root sale de `--root` o
+`root_dir`.
+
+```bash
+xpm --root /mnt bootstrap [PACKAGES]...
+```
+
+### `import-pacman` — Adoptar la base local de pacman
+
+Importación de una sola dirección de los paquetes instalados desde pacman a la
+base local de xpm. La base de pacman no se modifica.
+
+```bash
+xpm import-pacman [--from PATH] [--force]
+```
+
+| Flag | Descripción |
+|------|-------------|
+| `--from` | Directorio local de pacman (por defecto `/var/lib/pacman/local`) |
+| `--force` | Sobrescribe entradas ya existentes |
 
 ### `query` — Consultar la base de datos local
 
@@ -123,8 +212,17 @@ xpm Q [FILTER] [OPTIONS]
 | Argumento / Flag | Corta | Descripción |
 |------------------|-------|-------------|
 | `FILTER` | | Filtro opcional por nombre de paquete |
+| `--format` | | `plain` (por defecto) o `tsv` |
 | `--explicit` | `-e` | Solo paquetes instalados explícitamente |
 | `--deps` | `-d` | Solo paquetes instalados como dependencias |
+| `--search` | | Trata `FILTER` como subcadena |
+| `--quiet` | `-q` | Imprime solo nombres de paquete |
+| `--owner` | | Paquete instalado propietario de una ruta |
+| `--foreign` | `-m` | Paquetes ausentes de todas las bases sync |
+| `--native` | `-n` | Paquetes presentes en alguna base sync |
+| `--file` | | Consulta un archivo de paquete en vez de la base local |
+| `--changelog` | | Muestra el changelog guardado |
+| `--unrequired` | | Paquetes que ningún otro paquete instalado requiere |
 | `--orphans` | `-t` | Paquetes huérfanos (ya no requeridos) |
 | `--upgrades` | `-u` | Paquetes con actualizaciones disponibles |
 
@@ -176,6 +274,69 @@ xpm Ql <PACKAGE>
 
 Nota de implementación: implementado; lee el manifiesto `files` registrado al instalar (vacío
 para instalaciones legacy).
+
+### `mark` — Cambiar la razón de instalación
+
+```bash
+xpm mark --as-deps <PACKAGES>...
+xpm mark --as-explicit <PACKAGES>...
+```
+
+Cambia la razón registrada sin reinstalar. Alias: `D`.
+
+### `deptest` — Probar especificaciones de dependencias
+
+```bash
+xpm deptest <DEPENDENCIES>...
+xpm T <DEPENDENCIES>...
+```
+
+Comprueba si especificaciones como `glibc>=2.39` o `libfoo.so=1-64` están
+satisfechas por paquetes instalados.
+
+### `groups` — Listar grupos de paquetes
+
+```bash
+xpm groups [GROUP] [--local] [--quiet] [--names]
+```
+
+Sin grupo, lista miembros por defecto o nombres de grupo con `--names`.
+`--local` usa la base local; `--quiet` imprime solo nombres de paquete.
+
+### `list` — Listar paquetes disponibles
+
+```bash
+xpm list [REPO] [--quiet]
+```
+
+Lista paquetes de sync, opcionalmente restringido a un repositorio.
+
+### `clean` — Eliminar paquetes de la caché
+
+```bash
+xpm clean [--all]
+```
+
+Sin `--all`, elimina paquetes cacheados cuya versión no esté instalada. `--all`
+elimina toda la caché, incluidas las versiones instaladas. Los flags `-Sc`/`-Scc`
+mapean a limpieza segura/total en modo compatibilidad pacman.
+
+### `file-db` — Consultar las bases de archivos de sync
+
+```bash
+xpm -F [OPTIONS] <PATH>...
+xpm -Fl <PACKAGE>...
+```
+
+| Flag | Corta | Descripción |
+|------|-------|-------------|
+| `--refresh` | `-y` | Refresca bases primero (`-yy` fuerza) |
+| `--list` | `-l` | Trata los objetivos como paquetes y lista sus archivos |
+| `--quiet` | `-q` | Imprime solo `repo/paquete` |
+| `--repo` | | Restringe a un repositorio |
+
+La base local `.files` se refresca automáticamente cuando un upgrade la marca
+como stale.
 
 ### `history`, `rollback`, `diff` — Journal y generaciones
 
@@ -280,7 +441,10 @@ log_file = "/var/log/xpm.log"
 gpg_dir = "/etc/xpm/gnupg"
 sig_level = "required"
 database_sig_level = "optional"
-parallel_downloads = 5
+parallel_downloads = 10
+# parallel_upgrade_extract = true   # extracción paralela opt-in de upgrades seguros
+# scriptlet_mode = "auto"           # auto | skip | require
+# shell_integration = false
 
 [[repo]]
 name = "x"
@@ -463,7 +627,7 @@ xpm usage repos              # gestión de repositorios
 xpm usage <command>          # ayuda de un comando concreto (sync, install, remove, upgrade, ...)
 ```
 
-`xpm <command> --help` también funciona vía clap.
+`xpm <command> --help` y `xpm help <command>` también funcionan vía clap.
 
 ## Barras de progreso
 
@@ -483,6 +647,15 @@ instalación, actualización y eliminación usan `/`. La línea combinada
 | `Ss` | `search` | `pacman -Ss` |
 | `Si` | `info` | `pacman -Si` |
 | `Ql` | `files` | `pacman -Ql` |
+| `Qk` | `check` | `pacman -Qk` |
+| `D` | `mark` | `pacman -D` |
+| `T` | `deptest` | `pacman -T` |
+| `-F` | `file-db` | `pacman -F` |
+| `-Sl` | `list` | `pacman -Sl` |
+| `-Sg` | `groups` | `pacman -Sg` |
+| `-Sc` / `-Scc` | `clean` / `clean --all` | `pacman -Sc` / `-Scc` |
+
+Los aliases sin guion (`Sy`, `S`, `R`, ...) son subcomandos; las entradas con guion (`-F`, `-Sl`, `-Sc`) son flags estilo pacman gestionados por la capa de compatibilidad.
 
 ## Flujo de trabajo típico
 
@@ -502,20 +675,22 @@ raíz de instalación no es `/`, xpm activa la integración de shell y crea shim
 ## Variables de entorno y códigos de salida
 
 `RUST_LOG` se respeta a través del `EnvFilter` de `tracing-subscriber` para controlar la
-verbosidad de los logs. `docs/CLI.md` documenta además `XPM_CONFIG`, `XPM_CACHE_DIR`,
-`XPM_HOOKS_DIR`, `XPM_ALPM_HOOKS_DIRS`, `X_GEN_STATE` y `NO_COLOR`.
+verbosidad de los logs. [`cli.md`](cli.md) documenta además `XPM_HOOKS_DIR`,
+`XPM_ALPM_HOOKS_DIRS`, `XPM_PACMAN_SHIM`, `XPM_ALPM_HOOKS_NO_CHROOT`,
+`XPM_EXTRACT_WORKERS`, `XPM_NO_PROGRESS` y `X_GEN_STATE`. `XPM_CONFIG`,
+`XPM_CACHE_DIR` y `NO_COLOR` no los lee xpm; usa `--config`, `--cachedir` y `--no-color`.
 
-`docs/CLI.md` documenta una matriz de códigos de salida (0 éxito, 1 error general, 2 error de
-uso, hasta 7 base de datos bloqueada). Nota: esa matriz es intención documentada más que un
-contrato impuesto en el código actual; en la práctica clap reporta errores de uso, `anyhow`
-reporta fallos en runtime y el resto de códigos documentados aún no los emite `main.rs`.
-Verifícalo contra el código antes de depender de un código concreto.
+Códigos de salida actuales: `0` éxito, `1` fallo de runtime (paquete no encontrado,
+resolver/conflicto, firma, transacción, check, etc.) y `2` error de uso del CLI (clap).
+Cualquier otro código debe tratarse como fallo.
 
 ## Referencias
 
-- Referencia CLI existente: [`../CLI.md`](../CLI.md)
-- Objetivos de fetch y layout de mirrors: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
-- Guía rápida de install/upgrade: [`../INSTALL_AND_UPGRADE.md`](../INSTALL_AND_UPGRADE.md)
+- Índice de documentación: [`README.md`](README.md)
+- Referencia CLI: [`cli.md`](cli.md)
+- Objetivos de fetch y layout de mirrors: [`fetch-targets.md`](fetch-targets.md)
+- Guía rápida de install/upgrade: [`install-and-upgrade.md`](install-and-upgrade.md)
+- Repositorio firmado y keyring: [`signing.md`](signing.md)
 - Configuración de ejemplo: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)
-- Definición de comandos: [`../../crates/xpm/src/cli.rs`](../../crates/xpm/src/cli.rs),
-  despacho: [`../../crates/xpm/src/main.rs`](../../crates/xpm/src/main.rs)
+- Definición de comandos: [`../../crates/xpm/src/cli/`](../../crates/xpm/src/cli/),
+  despacho: [`../../crates/xpm/src/commands/mod.rs`](../../crates/xpm/src/commands/mod.rs)

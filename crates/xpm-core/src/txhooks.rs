@@ -3,7 +3,7 @@
 //! provisioning payload (`x gen`) ships hooks there to record generations
 //! after xpm transactions; xpm itself stays unaware of snapshots.
 //!
-//! Contract (see `docs/GENERATIONS.md`):
+//! Contract (see `docs/en/generations.md`):
 //!
 //! | Variable | Meaning |
 //! |----------|---------|

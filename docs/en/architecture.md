@@ -7,58 +7,73 @@ Technical architecture of `xpm`, based on the workspace layout, the crate source
 
 ## Workspace and crates
 
-The repository is a Cargo workspace with two members:
+The repository is a Cargo workspace with four members:
 
 ```
 xpm/
-├── Cargo.toml                  # workspace root (resolver 2, shared deps, version 0.1.0)
+├── Cargo.toml                  # workspace root (resolver 2, shared deps, version 0.1.1)
 ├── crates/
 │   ├── xpm/                    # binary crate — CLI frontend
 │   │   └── src/
-│   │       ├── main.rs         # entry point, logging, config load, subcommand dispatch
-│   │       └── cli.rs          # clap CLI definitions (commands, aliases, flags)
-│   └── xpm-core/               # library crate — core logic
-│       └── src/
-│           ├── lib.rs          # module root and re-exports
-│           ├── config.rs       # TOML configuration parser
-│           ├── error.rs        # ConfigError / XpmError types
-│           ├── repo.rs         # repository manager (user repos in /etc/xpm.d/)
-│           ├── repo_db.rs      # ALPM-style .db / .files parsing
-│           ├── repo_sync.rs    # remote database download / sync
-│           ├── signing.rs      # OpenPGP detached signature verification
-│           ├── hooks.rs        # Hook trait + built-in transaction hooks
-│           ├── transaction.rs  # transaction engine (plan/prepare/commit)
-│           ├── package/        # .xp / .pkg.tar.zst readers and parsers
-│           │   ├── reader.rs, pkginfo.rs, buildinfo.rs, mtree.rs,
-│           │   ├── types.rs, validate.rs
-│           └── resolver/       # SAT-based dependency resolution
-│               ├── version.rs, dependency.rs, types.rs, provider.rs
+│   │       ├── main.rs         # process entry: SIGPIPE, clap, logging, dispatch
+│   │       ├── cli/            # clap CLI definitions (commands, aliases, flags)
+│   │       ├── app/            # config discovery/overrides and tracing setup
+│   │       ├── commands/       # one module per command family
+│   │       └── pacman_compat/  # pacman argv translation
+│   ├── xpm-core/               # library crate — core logic
+│   │   └── src/
+│   │       ├── lib.rs          # module root and re-exports
+│   │       ├── hooks/          # transaction hooks (extraction, scriptlets, removal)
+│   │       ├── transaction/    # plan / prepare / commit engine
+│   │       ├── alpm_hooks/     # pacman .hook compatibility
+│   │       ├── pacman_conf/    # pacman.conf reader
+│   │       ├── resolver/       # SAT-based dependency resolution (resolver/plan/)
+│   │       ├── depcheck/       # removal/install-time checks
+│   │       ├── conflict/       # file-conflict detection
+│   │       ├── repo_sync/      # remote database/package sync
+│   │       ├── repo_db/        # sync/.files database parsing
+│   │       ├── local_db/       # per-package local database files
+│   │       ├── config/         # TOML configuration
+│   │       ├── check/          # installed-file verification
+│   │       ├── query/          # owner/foreign/unrequired queries
+│   │       ├── journal/        # transaction journal
+│   │       ├── replace/        # sysupgrade replacements
+│   │       ├── package/        # .xp / .pkg.tar.zst readers and parsers
+│   │       └── error.rs, repo.rs, signing.rs, ...
+│   ├── xpm-makepkg/            # clean source-build orchestration (chroot/)
+│   └── xpm-progress/           # terminal progress rendering
 ├── etc/xpm.conf.example        # example configuration
 ├── tests/                      # repo database integration tests
 ├── ROADMAP.md                  # internal development roadmap
 └── docs/                       # documentation (this folder)
 ```
 
-The binary crate (`xpm`) depends only on `clap`, `anyhow`, `tracing`, `tracing-subscriber`, and
-`xpm-core`. All domain logic lives in `xpm-core`.
+The binary crate (`xpm`) depends on `clap`, `anyhow`, `tracing`, `tracing-subscriber`,
+`xpm-core`, and `xpm-makepkg`. All domain logic lives in `xpm-core`; `main.rs` only wires the
+process together.
+
+See [`module-map.md`](module-map.md) for the per-file index and the
+"where do I find…" table.
 
 ## CLI dispatch flow
 
 `main.rs` follows a straight-line pipeline:
 
-1. Parse the CLI with clap (`Cli::parse`).
-2. Initialize `tracing` logging; verbosity `-v`/`-vv`/`-vvv` maps to INFO/DEBUG/TRACE
-   (default WARN). `RUST_LOG` overrides via `EnvFilter`.
-3. Load the configuration from `--config` (default `/etc/xpm.conf`); if the file is missing the
-   parser falls back to built-in defaults (`load_or_default`).
-4. Apply CLI overrides for `--root`, `--dbpath`, `--cachedir`, and `--no-color`.
-5. Dispatch to the handler of the parsed subcommand.
+1. Parse the CLI with clap (`Cli::parse_from`, after `pacman_compat::rewrite_args`).
+2. Initialize `tracing` logging (`app::logging`); verbosity `-v`/`-vv`/`-vvv` maps to
+   INFO/DEBUG/TRACE (default WARN). `RUST_LOG` overrides via `EnvFilter`.
+3. Load the configuration (`app::config::load`) from `--config` (default `/etc/xpm.conf`); if the
+   file is missing the parser falls back to built-in defaults (`load_or_default`).
+4. Apply CLI overrides for `--root`/`--sysroot`, `--dbpath`, `--cachedir`, `--no-color`,
+   hooks, scriptlets and progress, and relocate default paths into the target root.
+5. Dispatch to the handler via `commands::dispatch`, which routes to one module under
+   `commands/`.
 
 ## Dependency resolution
 
 The resolver lives in `crates/xpm-core/src/resolver/` and delegates all SAT mechanics to the
 `resolvo` crate (CDCL, watched literals, unit propagation). xpm supplies the data model and the
-`DependencyProvider` implementation. Four modules:
+`DependencyProvider` implementation. Modules:
 
 | Module | File | Purpose |
 |--------|------|---------|
@@ -66,6 +81,9 @@ The resolver lives in `crates/xpm-core/src/resolver/` and delegates all SAT mech
 | `dependency` | `dependency.rs` | Dependency constraint parsing and matching |
 | `types` | `types.rs` | Package pool and interning bridge to resolvo |
 | `provider` | `provider.rs` | `XpmProvider` implementing resolvo `Interner` + `DependencyProvider` |
+| `plan/closure` | `plan/closure.rs` | Requirement resolution and dependency ordering |
+| `plan/conflicts` | `plan/conflicts.rs` | Solution conflicts against installed packages |
+| `plan/sat` | `plan/sat.rs` | Pool interning helpers for solver constraints |
 
 Key types:
 
@@ -83,7 +101,7 @@ Key types:
   `sort_candidates` highest-first, `get_dependencies` mapping `depends` to requirements and
   `conflicts` to constrains).
 
-The README expresses the model as CNF clauses:
+The resolver model is expressed as CNF clauses:
 
 | Requirement | CNF clause | Meaning |
 |-------------|-----------|---------|
@@ -91,10 +109,10 @@ The README expresses the model as CNF clauses:
 | Root requirement | `foo` | Target package is mandatory |
 | Conflict | `!bar_v1 OR !bar_v2` | Mutually exclusive versions |
 
-Honest note: the resolver is implemented and tested at the library level (see
-`docs/RESOLVER.md`), but the current CLI `install`/`upgrade` handlers in `main.rs` do not invoke
-it — `install` selects a package by exact name from the synced database, and `upgrade` compares
-versions with `Version::cmp_versions`. Using the solver from the CLI is future work.
+The CLI uses the resolver: `commands/install` builds `PackageCandidate` values from the sync
+databases and calls `resolve_closure_with_installed`, while `commands/upgrade` builds the upgrade
+plan from `read_latest_remote_entries`/`Version::cmp_versions` and resolves replacements with
+`resolve_closure`. Library-level details and test coverage are in `docs/en/resolver.md`.
 
 ## Package format
 
@@ -109,7 +127,7 @@ containing metadata entries:
 | `.MTREE` | File manifest with modes, sizes, and SHA-256 digests (`sha256digest=`) |
 | `.INSTALL` | Optional bash scriptlets (`pre_install`, `post_install`, `pre_upgrade`, `post_upgrade`, `pre_remove`, `post_remove`) |
 
-`crates/xpm-core/src/package/reader.rs` provides `read_metadata`, `list_files`,
+`crates/xpm-core/src/package/reader/` provides `read_metadata`, `list_files`,
 `extract_to`, and `read_raw_entry`; the parsers live in `pkginfo.rs`, `buildinfo.rs`, and
 `mtree.rs`; shared structs in `types.rs`. `validate.rs` implements post-extraction integrity
 validation: extracted files are checked against the `.MTREE` manifest for SHA-256 checksums,
@@ -125,43 +143,65 @@ sizes, and file types.
 - `parse_sync_db`, `merge_files_db` — parse the `.db` archive and merge the optional `.files`
   listing.
 
-`repo_sync.rs` handles remote operations:
+`repo_sync/` handles remote operations (`db.rs` syncs, `verify.rs` checks signatures/SHA-256,
+`download.rs` builds URLs and retries, `transfer.rs` performs a single transfer, `progress.rs`
+renders the bar):
 
 - `expand_repo_url` — substitutes `$repo` and `$arch` in mirror URLs.
 - `sync_repo_databases` — downloads `<repo>.db` (mandatory) and `<repo>.files` (best effort)
-  into the sync directory, trying mirrors in order with retries.
+  in parallel from the same mirror, trying mirrors in order with retries.
+- HTTP sync sends `ETag`/`If-Modified-Since` validators. A `304` is accepted only after the
+  local file matches the SHA-256 recorded when it was verified, and validators are tied to
+  the mirror that produced them.
+- A changed `.db` marks `.files` as stale; `upgrade` skips `.files` in its internal sync and
+  `file-db` refreshes it automatically. `--force` bypasses the validators.
 - `verify_remote_signature` / `verify_sha256` — signature and checksum enforcement.
 - `package_download_candidates` / `download_first_available` — build candidate URLs for a
   package and download from the first reachable mirror.
 
 Sync databases land under `<db_path>/sync/` (e.g. `/var/lib/xpm/sync/<repo>.db`). The local
-database of installed packages lives under `<db_path>/local/<pkg>/` and stores at least a
-`version` file and a `files` manifest.
+database of installed packages lives under `<db_path>/local/<pkg>/` and stores the
+`version`, `files`, `depends`, `provides`, `groups`, `reason` and `origin` records.
+`local_db::record::write_record` persists the metadata files through staged temporary files
+plus renames and writes `version` last, so a reader that sees the new version also sees the
+matching dependencies and provides. Upgrades stage the same record before replacing files
+through `LocalDbHook::prepare`.
 
 ## Signing
 
-`signing.rs` uses `sequoia-openpgp` (pure Rust) to verify detached OpenPGP signatures:
+`signing.rs` verifies detached OpenPGP signatures through the system `gpg` binary, keeping
+the pacman keyring and keyboxd policy authoritative:
 
-- `load_keyring` — parse a keyring file (e.g. `trustedkeys.gpg`) into a set of certificates.
-- `verify_file` / `verify_detached` — verify a detached signature over file bytes.
-- `VerifyOutcome` — `Good { key_id }`, `UnknownKey`, or `Bad { reason }`.
-
-Enforcement is controlled by `sig_level` from the config (per-repository override supported):
-`required` fails on missing/invalid signatures, `optional` warns, `never` skips verification.
+- `verify_file` runs `gpg --batch --no-tty --verify <sig> <artifact>` and classifies the
+  result as `Good`, `UnknownKey` or `Bad`.
+- pacman keyring layouts (`pubring.kbx`, `pubring.gpg`, `trustedkeys.gpg`) are supported;
+  xpm does not link a second OpenPGP implementation.
+- Successful package verifications are cached in `<artifact>.sig.verified`, keyed by the
+  package SHA-256, signature SHA-256 and trust-store identity. The package hash is reused
+  from the prefetch instead of hashing the package again.
+- `sig_level` and `database_sig_level` control `required`/`optional`/`never` enforcement,
+  globally and per repository.
 
 ## Transactions and hooks
 
-`transaction.rs` implements the transaction engine with a plan/prepare/commit lifecycle:
+`transaction/` implements the transaction engine with a plan/prepare/commit lifecycle
+(`plan.rs`, `prepare.rs`, `commit.rs`, `execute.rs`, `fast_install.rs`, `lock.rs`, `op.rs`):
+installs without scriptlets are extracted in parallel; safe upgrades join the same parallel
+batch only when `parallel_upgrade_extract = true` and the package has no scriptlet or
+configuration backup.
 
 - `FileLock` — filesystem lock (under the local DB) preventing concurrent xpm operations.
-- `TransactionOp` — `Install { pkg_name, pkg_version, pkg_file }`, `Remove { pkg_name }`,
-  `Upgrade { ... }`.
+- `TransactionOp` — `Install { pkg_name, pkg_version, pkg_file, reason, origin }`,
+  `Remove { pkg_name }`, `Upgrade { ... }`.
 - `TransactionState` — `Planning`, `Prepared`, `Committed`, `RolledBack`.
 - `Transaction` — collect operations during planning, run pre-flight preparation, then commit;
   failures trigger rollback logic; operations are appended to the log file (default
   `/var/log/xpm.log` under the root).
 
-`hooks.rs` provides the `Hook` trait and a `HookChain`. The default chain runs, per operation:
+`hooks/` provides the `Hook` trait and a `HookChain` (`extraction/`, `scriptlet.rs`,
+`removal.rs`, `local_db.rs`, `metadata.rs`, `fsutil.rs`). `Hook::prepare` lets a hook stage
+state before files change; `LocalDbHook` uses it to stage the metadata record for upgrades
+and publish it after extraction, with `version` last. The default chain runs, per operation:
 
 1. `MetadataLoadHook` — validate/load package metadata for the operation.
 2. `PreScriptletHook` — run `.INSTALL` pre-scriptlets (`pre_install`, `pre_upgrade`,
@@ -175,12 +215,16 @@ Enforcement is controlled by `sig_level` from the config (per-repository overrid
    system root); modified `backup` files become `.pacsave` unless `--nosave`.
 5. `PostScriptletHook` — run `.INSTALL` post-scriptlets (`post_install`, `post_upgrade`,
    `post_remove`).
-6. `LocalDbHook` — register/remove the package in the local database.
+6. `LocalDbHook` — register/remove the package in the local database. On upgrades the
+   record is staged before file replacement and published after extraction; `version` is
+   written last, so a reader that sees the new version also sees the matching metadata. On
+   installs the same record is written at this point.
 
-Scriptlets are sourced through `bash` with `XPM_ROOT_DIR`, `XPM_PKG_NAME`, and
-`XPM_PKG_VERSION` exported.
+Scriptlets run through `/bin/sh` with `XPM_ROOT_DIR`, `XPM_PKG_NAME` and `XPM_PKG_VERSION`
+exported. `--scriptlets skip` avoids execution; `require` turns failures into transaction
+errors. Parallel extraction disables empty-directory pruning to avoid races between workers.
 
-Around the transaction, `alpm_hooks.rs` runs pacman-style `.hook` files
+Around the transaction, `alpm_hooks/` runs pacman-style `.hook` files
 (`/usr/share/libalpm/hooks`, `/etc/pacman.d/hooks`, override with
 `XPM_ALPM_HOOKS_DIRS`): `Operation`/`Type=Package` glob triggers, `Depends`,
 `AbortOnFail` and `NeedsTargets`; pre-hook failures abort when flagged. Hooks that
@@ -192,6 +236,13 @@ The generation integration lives in `journal.rs`/`generations.rs`/`rollback.rs`:
 journals link the generation current after the post hooks, `diff` reads a
 generation's `packages.tsv`, and `rollback` inverts a successful journal using
 the package cache (`cache.rs`).
+
+`journal/recovery.rs` reconciles journals left in `running` state by a crash: at the
+start of the next transaction (under the transaction lock) it repairs the metadata of
+packages whose installed version already matches the journal target, using the cached
+package file and its checksum. Those journals are finalized as `recovered`; entries whose
+package is no longer cached are reported and finalized as `failed` without touching the
+existing records.
 
 ## Configuration
 
@@ -207,9 +258,13 @@ log_file = "/var/log/xpm.log"
 gpg_dir = "/etc/xpm/gnupg/"     # code default
 sig_level = "optional"               # optional | required | never
 color = true
-parallel_downloads = 5
+parallel_downloads = 10            # default
+# parallel_upgrade_extract = false # opt-in safe-upgrade extraction
 check_space = true
 alpm_hooks = true                    # false skips pacman-style .hook files
+# database_sig_level = "optional"    # falls back to sig_level
+# scriptlet_mode = "auto"            # auto | skip | require
+# shell_integration = false          # ~/.local/bin shims for non-root roots
 # architecture = "x86_64"            # auto-detected if unset
 # hold_pkg = ["linux"]
 # ignore_pkg = [...]
@@ -247,17 +302,22 @@ provides a package wins); within a repository, mirrors are tried in order until 
 | Area | Crates |
 |------|--------|
 | CLI | `clap` 4 |
-| Serialization | `serde` 1, `toml` 0.8 |
+| Serialization | `serde` 1, `serde_json` 1, `toml` 0.8 |
 | Errors | `anyhow` 1, `thiserror` 2 |
-| Resolution | `resolvo` 0.10, `itertools` 0.14 |
+| Resolution | `resolvo` 0.10 |
 | Archive/compression | `tar` 0.4, `zstd` 0.13, `flate2` 1, `xz2` 0.1 |
-| Crypto | `sha2` 0.10, `sequoia-openpgp` 1 (rust crypto, no default C features) |
+| Crypto/integrity | `sha2` 0.10, `md-5` 0.10; OpenPGP via the system `gpg` |
+| System/globbing | `libc` 0.2, `glob` 0.3 |
 | Logging | `tracing` 0.1, `tracing-subscriber` 0.3 |
 | Network | `reqwest` 0.12 (blocking, rustls-tls) |
+| Progress | `xpm-progress` (workspace) |
+
+Signatures require the `gpg` binary at runtime; xpm does not link an OpenPGP C library.
 
 ## References
 
-- Resolver details and test coverage: [`../RESOLVER.md`](../RESOLVER.md)
-- Fetch targets and endpoints: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
-- Integration with xpkg: [`../INTEGRATION.md`](../INTEGRATION.md)
+- Source tree index and "where do I find…": [`module-map.md`](module-map.md)
+- Resolver details and test coverage: [`resolver.md`](resolver.md)
+- Fetch targets and endpoints: [`fetch-targets.md`](fetch-targets.md)
+- Integration with xpkg: [`integration.md`](integration.md)
 - Example config: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)

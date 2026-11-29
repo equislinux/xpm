@@ -4,7 +4,7 @@
 //! inverse of the newest successful journal entry and replays it as a new
 //! transaction, using the local package cache for the old versions.
 //!
-//! Boundaries (see `docs/GENERATIONS.md`):
+//! Boundaries (see `docs/en/generations.md`):
 //!
 //! - xpm never touches btrfs snapshots, boot entries or `/var/lib/x`. Whole
 //!   system recovery remains `x gen rollback`.

@@ -118,7 +118,7 @@ database parsers are stress-tested at repository scale (3000 packages).
 ## Phase 6 · Security and Verification <!-- phase:phase-6:security -->
 
 - [x] Implement OpenPGP signature verification (#26)
-  - [x] Verify detached .sig files via sequoia-openpgp (pure Rust)
+  - [x] Verify detached .sig files via the system gpg keyring
 - [ ] Implement Berblom algorithm for key management (#27)
   - [ ] Import, list, trust and revoke keys in local keyring
 - [ ] Implement Web of Trust — WoT — model (#28)
