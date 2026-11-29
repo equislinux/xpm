@@ -88,6 +88,11 @@ All notable changes to this project are documented in this file.
 ### Documentation
 
 - Added `ACKNOWLEDGMENTS.md` and a project attribution appendix to `LICENSE`.
+- Documented `xpm check --repair` in `xpm --help`, `xpm usage check` and
+  `xpm usage commands`.
+- Expanded `docs/CLI.md` with every command and flag, added a documentation
+  index, and refreshed the usage, architecture, module-map, fetch-target and
+  README references.
 - Updated `docs/en/architecture.md`, `docs/en/usage.md`,
   `docs/en/overview-and-status.md` and `docs/GENERATIONS.md` to match the new
   layout.
@@ -97,7 +102,7 @@ All notable changes to this project are documented in this file.
 
 ### Validation
 
-- `scripts/ci-local.sh`, `cargo test --workspace` (506 tests), clippy, release
+- `scripts/ci-local.sh`, `cargo test --workspace` (507 tests), clippy, release
   build and local install/upgrade sandboxes pass.
 - The structural refactor was validated with 486 tests at the time and
   introduced no functional changes.

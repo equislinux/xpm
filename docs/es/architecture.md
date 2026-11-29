@@ -7,7 +7,7 @@ Arquitectura técnica de `xpm`, basada en el layout del workspace, el código de
 
 ## Workspace y crates
 
-El repositorio es un Cargo workspace con dos miembros:
+El repositorio es un Cargo workspace con cuatro miembros:
 
 ```
 xpm/
@@ -15,32 +15,45 @@ xpm/
 ├── crates/
 │   ├── xpm/                    # crate binaria — frontend CLI
 │   │   └── src/
-│   │       ├── main.rs         # entry point, logging, carga de config, despacho de subcomandos
-│   │       └── cli.rs          # definiciones CLI con clap (comandos, aliases, flags)
-│   └── xpm-core/               # crate librería — lógica core
-│       └── src/
-│           ├── lib.rs          # raíz de módulos y re-exports
-│           ├── config.rs       # parser de configuración TOML
-│           ├── error.rs        # tipos ConfigError / XpmError
-│           ├── repo.rs         # gestor de repositorios (repos de usuario en /etc/xpm.d/)
-│           ├── repo_db.rs      # parsing de .db / .files estilo ALPM
-│           ├── repo_sync.rs    # descarga / sync remoto de bases de datos
-│           ├── signing.rs      # verificación de firmas OpenPGP separadas
-│           ├── hooks.rs        # trait Hook + hooks integrados de transacción
-│           ├── transaction.rs  # motor de transacciones (plan/prepare/commit)
-│           ├── package/        # lectores y parsers de .xp / .pkg.tar.zst
-│           │   ├── reader.rs, pkginfo.rs, buildinfo.rs, mtree.rs,
-│           │   ├── types.rs, validate.rs
-│           └── resolver/       # resolución de dependencias basada en SAT
-│               ├── version.rs, dependency.rs, types.rs, provider.rs
+│   │       ├── main.rs         # entry point: SIGPIPE, clap, logging, dispatch
+│   │       ├── cli/            # definiciones CLI con clap (comandos, aliases, flags)
+│   │       ├── app/            # descubrimiento de config/overrides y tracing
+│   │       ├── commands/       # un módulo por familia de comandos
+│   │       └── pacman_compat/  # traducción de argv estilo pacman
+│   ├── xpm-core/               # crate librería — lógica core
+│   │   └── src/
+│   │       ├── lib.rs          # raíz de módulos y re-exports
+│   │       ├── hooks/          # hooks de transacción (extracción, scriptlets, removal)
+│   │       ├── transaction/    # motor plan / prepare / commit
+│   │       ├── alpm_hooks/     # compatibilidad con .hook de pacman
+│   │       ├── pacman_conf/    # lector de pacman.conf
+│   │       ├── resolver/       # resolución SAT (resolver/plan/)
+│   │       ├── depcheck/       # comprobaciones de install/remove
+│   │       ├── conflict/       # detección de conflictos de archivos
+│   │       ├── repo_sync/      # sync remoto de bases y paquetes
+│   │       ├── repo_db/        # parseo de .db / .files
+│   │       ├── local_db/       # archivos de la base local por paquete
+│   │       ├── config/         # configuración TOML
+│   │       ├── check/          # verificación de archivos instalados
+│   │       ├── query/          # consultas owner/foreign/unrequired
+│   │       ├── journal/        # journal de transacciones
+│   │       ├── replace/        # replaces de sysupgrade
+│   │       ├── package/        # lectores/parsers .xp / .pkg.tar.zst
+│   │       └── error.rs, repo.rs, signing.rs, ...
+│   ├── xpm-makepkg/            # orquestación de builds limpios (chroot/)
+│   └── xpm-progress/           # renderizado de progreso
 ├── etc/xpm.conf.example        # configuración de ejemplo
-├── tests/                      # tests de integración de base de datos de repo
+├── tests/                      # tests de integración de bases de repositorio
 ├── ROADMAP.md                  # roadmap de desarrollo interno
 └── docs/                       # documentación (esta carpeta)
 ```
 
-La crate binaria (`xpm`) depende solo de `clap`, `anyhow`, `tracing`, `tracing-subscriber` y
-`xpm-core`. Toda la lógica de dominio vive en `xpm-core`.
+La crate binaria (`xpm`) depende de `clap`, `anyhow`, `tracing`, `tracing-subscriber`,
+`xpm-core` y `xpm-makepkg`. Toda la lógica de dominio vive en `xpm-core`; `main.rs` solo
+conecta el proceso.
+
+Ver [`../en/module-map.md`](../en/module-map.md) para el índice por archivo y la tabla
+"dónde encuentro…" (en inglés).
 
 ## Flujo de despacho del CLI
 
@@ -49,9 +62,10 @@ La crate binaria (`xpm`) depende solo de `clap`, `anyhow`, `tracing`, `tracing-s
 1. Parseo del CLI con clap (`Cli::parse`).
 2. Inicialización del logging con `tracing`; la verbosidad `-v`/`-vv`/`-vvv` se asigna a
    INFO/DEBUG/TRACE (por defecto WARN). `RUST_LOG` lo sobrescribe vía `EnvFilter`.
-3. Carga de la configuración desde `--config` (por defecto `/etc/xpm.conf`); si el archivo falta,
-   el parser cae a los defaults integrados (`load_or_default`).
-4. Aplicación de los overrides del CLI para `--root`, `--dbpath`, `--cachedir` y `--no-color`.
+3. Carga de la configuración desde `--config` o `--sysroot`; si el archivo falta, el parser
+   cae a los defaults integrados (`load_or_default`).
+4. Aplicación de overrides del CLI para `--root`, `--sysroot`, `--dbpath`, `--cachedir`,
+   `--no-color`, `--no-alpm-hooks`, integración de shell y `--scriptlets`.
 5. Despacho al handler del subcomando parseado.
 
 ## Resolución de dependencias
@@ -127,36 +141,48 @@ SHA-256, tamaños y tipos de archivo.
 - `parse_sync_db`, `merge_files_db` — parsean el archivo `.db` y fusionan la lista `.files`
   opcional.
 
-`repo_sync.rs` maneja las operaciones remotas:
+`repo_sync/` maneja las operaciones remotas:
 
 - `expand_repo_url` — sustituye `$repo` y `$arch` en las URLs de mirrors.
-- `sync_repo_databases` — descarga `<repo>.db` (obligatorio) y `<repo>.files` (best-effort) al
-  directorio de sync, probando los mirrors en orden con reintentos.
+- `sync_repo_databases` — descarga `<repo>.db` (obligatorio) y `<repo>.files` (best-effort)
+  en paralelo desde el mismo mirror, probando los mirrors en orden con reintentos.
+- El sync HTTP envía validadores `ETag`/`If-Modified-Since`. Un `304` solo se acepta si el
+  archivo local coincide con el SHA-256 guardado al verificarlo, y los validadores quedan
+  asociados al mirror que los emitió.
+- Un `.db` nuevo marca `.files` como stale; `upgrade` omite `.files` en su sync interno y
+  `file-db` lo refresca automáticamente. `--force` ignora los validadores.
 - `verify_remote_signature` / `verify_sha256` — enforcement de firma y checksum.
 - `package_download_candidates` / `download_first_available` — construyen URLs candidatas para
   un paquete y descargan desde el primer mirror alcanzable.
 
 Las bases de datos de sync caen bajo `<db_path>/sync/` (p.ej. `/var/lib/xpm/sync/<repo>.db`). La
-base de datos local de paquetes instalados vive bajo `<db_path>/local/<pkg>/` y guarda al menos
-un archivo `version` y un manifest `files`.
+base de datos local de paquetes instalados vive bajo `<db_path>/local/<pkg>/` y guarda al
+menos un archivo `version` y un manifest `files`. `local_db::record::write_record` escribe la
+metadata mediante archivos temporales y renombrados, con `version` al final; los upgrades
+preparan el registro antes de reemplazar archivos mediante `LocalDbHook::prepare`.
 
 ## Firma
 
-`signing.rs` usa `sequoia-openpgp` (Rust puro) para verificar firmas OpenPGP separadas:
+`signing.rs` verifica firmas OpenPGP separadas mediante el binario `gpg` del sistema,
+manteniendo como autoridad el keyring de pacman y keyboxd:
 
-- `load_keyring` — parsea un archivo de keyring (p.ej. `trustedkeys.gpg`) en un conjunto de
-  certificados.
-- `verify_file` / `verify_detached` — verifica una firma separada sobre los bytes de un archivo.
-- `VerifyOutcome` — `Good { key_id }`, `UnknownKey` o `Bad { reason }`.
-
-El enforcement lo controla `sig_level` de la configuración (con override por repositorio):
-`required` falla ante firmas ausentes/inválidas, `optional` avisa y `never` omite la
-verificación.
+- `verify_file` ejecuta `gpg --batch --no-tty --verify <sig> <artifact>` y clasifica el
+  resultado como `Good`, `UnknownKey` o `Bad`.
+- Se soportan los layouts de keyring de pacman (`pubring.kbx`, `pubring.gpg`,
+  `trustedkeys.gpg`); xpm no enlaza una segunda implementación OpenPGP.
+- Las verificaciones de paquetes correctas se cachean en `<artifact>.sig.verified`, con el
+  SHA-256 del paquete, el SHA-256 de la firma y la identidad del trust store. El hash del
+  paquete se reutiliza del prefetch en lugar de recalcularlo.
+- `sig_level` y `database_sig_level` controlan `required`/`optional`/`never`, globalmente y
+  por repositorio.
 
 ## Transacciones y hooks
 
-`transaction.rs` implementa el motor de transacciones con un ciclo de vida
-plan/prepare/commit:
+`transaction/` implementa el motor de transacciones con un ciclo de vida
+plan/prepare/commit (`plan.rs`, `prepare.rs`, `commit.rs`, `execute.rs`, `fast_install.rs`,
+`lock.rs`, `op.rs`): los installs sin scriptlets se extraen en paralelo; los upgrades
+seguros se unen al mismo lote solo con `parallel_upgrade_extract = true` y sin scriptlets
+ni backups de configuración.
 
 - `FileLock` — lock de filesystem (bajo la base de datos local) que impide operaciones xpm
   concurrentes.
@@ -167,7 +193,11 @@ plan/prepare/commit:
   luego commitea; los fallos disparan lógica de rollback; las operaciones se añaden al log
   (por defecto `/var/log/xpm.log` bajo la raíz).
 
-`hooks.rs` ofrece el trait `Hook` y un `HookChain`. La cadena por defecto ejecuta, por operación:
+`hooks/` ofrece el trait `Hook` y un `HookChain` (`extraction/`, `scriptlet.rs`,
+`removal.rs`, `local_db.rs`, `metadata.rs`, `fsutil.rs`). `Hook::prepare` permite preparar
+estado antes de tocar archivos; `LocalDbHook` lo usa para staged del registro en upgrades y
+lo publica tras la extracción, con `version` al final. La cadena por defecto ejecuta, por
+operación:
 
 1. `MetadataLoadHook` — valida/carga los metadatos del paquete para la operación.
 2. `PreScriptletHook` — ejecuta los pre-scriptlets de `.INSTALL` (`pre_install`, `pre_upgrade`,
@@ -182,15 +212,17 @@ plan/prepare/commit:
    fuera de la raíz del sistema); los `backup` modificados pasan a `.pacsave` salvo `--nosave`.
 5. `PostScriptletHook` — ejecuta los post-scriptlets de `.INSTALL` (`post_install`,
    `post_upgrade`, `post_remove`).
-6. `LocalDbHook` — registra/elimina el paquete en la base de datos local. En
-   install/upgrade escribe el registro completo (dependencias, provides, grupos, razón,
-   origen y por último la versión) antes de los post-hooks y de finalizar el journal, así
-   una generación snapshot-eada por un post-hook siempre captura una base consistente.
+6. `LocalDbHook` — registra/elimina el paquete en la base de datos local. En upgrades el
+   registro se prepara antes de reemplazar archivos y se publica tras la extracción; `version`
+   se escribe al final, así un lector que ve la versión nueva también ve la metadata
+   correspondiente. En installs el registro se escribe en este punto.
 
-Los scriptlets se ejecutan vía `bash` con las variables `XPM_ROOT_DIR`, `XPM_PKG_NAME` y
-`XPM_PKG_VERSION` exportadas.
+Los scriptlets se ejecutan con `/bin/sh` y las variables `XPM_ROOT_DIR`, `XPM_PKG_NAME` y
+`XPM_PKG_VERSION`. `--scriptlets skip` evita la ejecución; `require` convierte fallos en
+errores de transacción. La extracción paralela desactiva la poda de directorios vacíos para
+evitar carreras entre workers.
 
-Alrededor de la transacción, `alpm_hooks.rs` ejecuta los `.hook` estilo pacman
+Alrededor de la transacción, `alpm_hooks/` ejecuta los `.hook` estilo pacman
 (`/usr/share/libalpm/hooks`, `/etc/pacman.d/hooks`, override con
 `XPM_ALPM_HOOKS_DIRS`): triggers `Operation`/`Type=Package` con globs, `Depends`,
 `AbortOnFail` y `NeedsTargets`; un pre-hook fallido aborta cuando está marcado. Los
@@ -223,9 +255,13 @@ log_file = "/var/log/xpm.log"
 gpg_dir = "/etc/xpm/gnupg/"     # default del código
 sig_level = "optional"               # optional | required | never
 color = true
-parallel_downloads = 5
+parallel_downloads = 10            # default
+# parallel_upgrade_extract = false # extracción paralela opt-in de upgrades seguros
 check_space = true
 alpm_hooks = true                    # false skips pacman-style .hook files
+# database_sig_level = "optional"    # fallback a sig_level
+# scriptlet_mode = "auto"            # auto | skip | require
+# shell_integration = false          # shims en ~/.local/bin para roots no-root
 # architecture = "x86_64"            # autodetectado si no se define
 # hold_pkg = ["linux"]
 # ignore_pkg = [...]
@@ -265,13 +301,17 @@ mirrors se prueban en orden hasta que uno responde.
 | Área | Crates |
 |------|--------|
 | CLI | `clap` 4 |
-| Serialización | `serde` 1, `toml` 0.8 |
+| Serialización | `serde` 1, `serde_json` 1, `toml` 0.8 |
 | Errores | `anyhow` 1, `thiserror` 2 |
 | Resolución | `resolvo` 0.10 |
 | Archivos/compresión | `tar` 0.4, `zstd` 0.13, `flate2` 1, `xz2` 0.1 |
-| Cripto | `sha2` 0.10, `sequoia-openpgp` 1 (rust crypto, sin features C por defecto) |
+| Cripto/integridad | `sha2` 0.10, `md-5` 0.10; OpenPGP vía `gpg` del sistema |
+| Sistema/globbing | `libc` 0.2, `glob` 0.3 |
 | Logging | `tracing` 0.1, `tracing-subscriber` 0.3 |
 | Red | `reqwest` 0.12 (blocking, rustls-tls) |
+| Progreso | `xpm-progress` (workspace) |
+
+Las firmas requieren el binario `gpg` en runtime; xpm no enlaza una librería C de OpenPGP.
 
 ## Referencias
 

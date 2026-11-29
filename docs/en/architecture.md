@@ -16,7 +16,7 @@ xpm/
 │   ├── xpm/                    # binary crate — CLI frontend
 │   │   └── src/
 │   │       ├── main.rs         # process entry: SIGPIPE, clap, logging, dispatch
-│   │       ├── cli.rs          # clap CLI definitions (commands, aliases, flags)
+│   │       ├── cli/            # clap CLI definitions (commands, aliases, flags)
 │   │       ├── app/            # config discovery/overrides and tracing setup
 │   │       ├── commands/       # one module per command family
 │   │       └── pacman_compat/  # pacman argv translation
@@ -149,7 +149,12 @@ renders the bar):
 
 - `expand_repo_url` — substitutes `$repo` and `$arch` in mirror URLs.
 - `sync_repo_databases` — downloads `<repo>.db` (mandatory) and `<repo>.files` (best effort)
-  into the sync directory, trying mirrors in order with retries.
+  in parallel from the same mirror, trying mirrors in order with retries.
+- HTTP sync sends `ETag`/`If-Modified-Since` validators. A `304` is accepted only after the
+  local file matches the SHA-256 recorded when it was verified, and validators are tied to
+  the mirror that produced them.
+- A changed `.db` marks `.files` as stale; `upgrade` skips `.files` in its internal sync and
+  `file-db` refreshes it automatically. `--force` bypasses the validators.
 - `verify_remote_signature` / `verify_sha256` — signature and checksum enforcement.
 - `package_download_candidates` / `download_first_available` — build candidate URLs for a
   package and download from the first reachable mirror.
@@ -157,25 +162,33 @@ renders the bar):
 Sync databases land under `<db_path>/sync/` (e.g. `/var/lib/xpm/sync/<repo>.db`). The local
 database of installed packages lives under `<db_path>/local/<pkg>/` and stores the
 `version`, `files`, `depends`, `provides`, `groups`, `reason` and `origin` records.
-`local_db::record::write_record` persists the metadata files through temporary files plus
-renames and writes `version` last, so a reader that sees the new version also sees the
-matching dependencies and provides.
+`local_db::record::write_record` persists the metadata files through staged temporary files
+plus renames and writes `version` last, so a reader that sees the new version also sees the
+matching dependencies and provides. Upgrades stage the same record before replacing files
+through `LocalDbHook::prepare`.
 
 ## Signing
 
-`signing.rs` uses `sequoia-openpgp` (pure Rust) to verify detached OpenPGP signatures:
+`signing.rs` verifies detached OpenPGP signatures through the system `gpg` binary, keeping
+the pacman keyring and keyboxd policy authoritative:
 
-- `load_keyring` — parse a keyring file (e.g. `trustedkeys.gpg`) into a set of certificates.
-- `verify_file` / `verify_detached` — verify a detached signature over file bytes.
-- `VerifyOutcome` — `Good { key_id }`, `UnknownKey`, or `Bad { reason }`.
-
-Enforcement is controlled by `sig_level` from the config (per-repository override supported):
-`required` fails on missing/invalid signatures, `optional` warns, `never` skips verification.
+- `verify_file` runs `gpg --batch --no-tty --verify <sig> <artifact>` and classifies the
+  result as `Good`, `UnknownKey` or `Bad`.
+- pacman keyring layouts (`pubring.kbx`, `pubring.gpg`, `trustedkeys.gpg`) are supported;
+  xpm does not link a second OpenPGP implementation.
+- Successful package verifications are cached in `<artifact>.sig.verified`, keyed by the
+  package SHA-256, signature SHA-256 and trust-store identity. The package hash is reused
+  from the prefetch instead of hashing the package again.
+- `sig_level` and `database_sig_level` control `required`/`optional`/`never` enforcement,
+  globally and per repository.
 
 ## Transactions and hooks
 
 `transaction/` implements the transaction engine with a plan/prepare/commit lifecycle
 (`plan.rs`, `prepare.rs`, `commit.rs`, `execute.rs`, `fast_install.rs`, `lock.rs`, `op.rs`):
+installs without scriptlets are extracted in parallel; safe upgrades join the same parallel
+batch only when `parallel_upgrade_extract = true` and the package has no scriptlet or
+configuration backup.
 
 - `FileLock` — filesystem lock (under the local DB) preventing concurrent xpm operations.
 - `TransactionOp` — `Install { pkg_name, pkg_version, pkg_file, reason, origin }`,
@@ -185,8 +198,10 @@ Enforcement is controlled by `sig_level` from the config (per-repository overrid
   failures trigger rollback logic; operations are appended to the log file (default
   `/var/log/xpm.log` under the root).
 
-`hooks/` provides the `Hook` trait and a `HookChain` (`extraction.rs`, `scriptlet.rs`,
-`removal.rs`, `local_db.rs`, `metadata.rs`, `fsutil.rs`). The default chain runs, per operation:
+`hooks/` provides the `Hook` trait and a `HookChain` (`extraction/`, `scriptlet.rs`,
+`removal.rs`, `local_db.rs`, `metadata.rs`, `fsutil.rs`). `Hook::prepare` lets a hook stage
+state before files change; `LocalDbHook` uses it to stage the metadata record for upgrades
+and publish it after extraction, with `version` last. The default chain runs, per operation:
 
 1. `MetadataLoadHook` — validate/load package metadata for the operation.
 2. `PreScriptletHook` — run `.INSTALL` pre-scriptlets (`pre_install`, `pre_upgrade`,
@@ -200,14 +215,14 @@ Enforcement is controlled by `sig_level` from the config (per-repository overrid
    system root); modified `backup` files become `.pacsave` unless `--nosave`.
 5. `PostScriptletHook` — run `.INSTALL` post-scriptlets (`post_install`, `post_upgrade`,
    `post_remove`).
-6. `LocalDbHook` — register/remove the package in the local database. On
-   install/upgrade it writes the whole metadata record (dependencies, provides, groups,
-   reason, origin and finally the version) before the post hooks and journal finalization
-   run, so a generation snapshot taken by a post hook always captures a consistent
-   database.
+6. `LocalDbHook` — register/remove the package in the local database. On upgrades the
+   record is staged before file replacement and published after extraction; `version` is
+   written last, so a reader that sees the new version also sees the matching metadata. On
+   installs the same record is written at this point.
 
-Scriptlets are sourced through `bash` with `XPM_ROOT_DIR`, `XPM_PKG_NAME`, and
-`XPM_PKG_VERSION` exported.
+Scriptlets run through `/bin/sh` with `XPM_ROOT_DIR`, `XPM_PKG_NAME` and `XPM_PKG_VERSION`
+exported. `--scriptlets skip` avoids execution; `require` turns failures into transaction
+errors. Parallel extraction disables empty-directory pruning to avoid races between workers.
 
 Around the transaction, `alpm_hooks/` runs pacman-style `.hook` files
 (`/usr/share/libalpm/hooks`, `/etc/pacman.d/hooks`, override with
@@ -243,9 +258,13 @@ log_file = "/var/log/xpm.log"
 gpg_dir = "/etc/xpm/gnupg/"     # code default
 sig_level = "optional"               # optional | required | never
 color = true
-parallel_downloads = 5
+parallel_downloads = 10            # default
+# parallel_upgrade_extract = false # opt-in safe-upgrade extraction
 check_space = true
 alpm_hooks = true                    # false skips pacman-style .hook files
+# database_sig_level = "optional"    # falls back to sig_level
+# scriptlet_mode = "auto"            # auto | skip | require
+# shell_integration = false          # ~/.local/bin shims for non-root roots
 # architecture = "x86_64"            # auto-detected if unset
 # hold_pkg = ["linux"]
 # ignore_pkg = [...]
@@ -283,13 +302,17 @@ provides a package wins); within a repository, mirrors are tried in order until 
 | Area | Crates |
 |------|--------|
 | CLI | `clap` 4 |
-| Serialization | `serde` 1, `toml` 0.8 |
+| Serialization | `serde` 1, `serde_json` 1, `toml` 0.8 |
 | Errors | `anyhow` 1, `thiserror` 2 |
 | Resolution | `resolvo` 0.10 |
 | Archive/compression | `tar` 0.4, `zstd` 0.13, `flate2` 1, `xz2` 0.1 |
-| Crypto | `sha2` 0.10, `sequoia-openpgp` 1 (rust crypto, no default C features) |
+| Crypto/integrity | `sha2` 0.10, `md-5` 0.10; OpenPGP via the system `gpg` |
+| System/globbing | `libc` 0.2, `glob` 0.3 |
 | Logging | `tracing` 0.1, `tracing-subscriber` 0.3 |
 | Network | `reqwest` 0.12 (blocking, rustls-tls) |
+| Progress | `xpm-progress` (workspace) |
+
+Signatures require the `gpg` binary at runtime; xpm does not link an OpenPGP C library.
 
 ## References
 

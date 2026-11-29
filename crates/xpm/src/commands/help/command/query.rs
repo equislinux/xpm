@@ -40,10 +40,11 @@ EXAMPLES:
 
 pub(super) fn print_check() {
     println!(
-        r#"xpm check — Verify Installed Files
+        r#"xpm check — Verify or Repair Installed Files
 
 USAGE:
     xpm check [--full] [PACKAGES]...
+    xpm check --repair [PACKAGES]...
     xpm Qk [--full] [PACKAGES]...
 
 DESCRIPTION:
@@ -51,12 +52,20 @@ DESCRIPTION:
     manifest. Fast mode checks existence and file/directory type. --full also
     verifies the stored .MTREE SHA-256 digests, symlink targets and modes.
 
+    With --repair, rebuild the local-database `files` manifest from the
+    package's stored .MTREE. This fixes corrupted ownership lists without
+    touching installed files. It cannot be combined with --full.
+
 OPTIONS:
     --full          Verify hashes, symlinks and modes (-Qkk)
+    --repair        Rebuild the `files` manifest from .MTREE
+                    (cannot be combined with --full)
 
 EXAMPLES:
     xpm check
     xpm check --full
+    xpm check --repair
+    xpm check --repair systemd
     xpm check hello
 "#
     );

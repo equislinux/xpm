@@ -59,7 +59,7 @@ QUERIES:
     search      Search for packages in sync databases
     info        Display detailed package information
     files       List files owned by a package
-    check       Verify installed files against the local database
+    check       Verify or repair installed files and local database manifests
     deptest     Test dependency specifications against installed packages
     history     Show the transaction journal
     rollback    Undo the last transaction (package level, from the cache)
@@ -67,6 +67,7 @@ QUERIES:
 
 DATABASE MAINTENANCE:
     mark        Change install reasons without reinstalling
+    check --repair  Rebuild corrupted files manifests from .MTREE
 
 REPOSITORY MANAGEMENT:
     repo add    Add a temporary repository

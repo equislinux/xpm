@@ -263,8 +263,20 @@ sig_level = "never"
 
 ```toml
 [options]
-parallel_downloads = 5    # Default: 5 concurrent downloads
+parallel_downloads = 10   # Default: 10 concurrent downloads
 ```
+
+### Conditional sync and `.files`
+
+Repository metadata uses `ETag`/`If-Modified-Since`; a `304` is trusted only
+after the local `.db`/`.files` matches the SHA-256 recorded at verification
+time. Validators are tied to the mirror that issued them, so changing mirrors
+forces a full download.
+
+`.db` and `.files` are fetched in parallel from the same mirror. A changed
+`.db` marks `.files` as stale: `upgrade` skips `.files` in its internal sync,
+`xpm sync` refreshes it, and `xpm file-db` refreshes it automatically before
+answering. `xpm sync --force` bypasses the validators and downloads both.
 
 ### Proxy Support
 

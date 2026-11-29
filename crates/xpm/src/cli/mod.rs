@@ -137,7 +137,7 @@ pub enum Command {
     #[command(name = "import-pacman")]
     ImportPacman(ImportArgs),
 
-    /// Verify installed files against the local database [-Qk/-Qkk].
+    /// Verify or repair installed files and local-database manifests [-Qk/-Qkk].
     #[command(visible_alias = "Qk")]
     Check(CheckArgs),
 
