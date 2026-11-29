@@ -2,6 +2,19 @@
 
 Complete reference for all xpm commands, flags, aliases, and invocation patterns.
 
+## Contents
+
+- [Global flags](#global-flags)
+- [Commands](#commands) — sync, install, remove, upgrade, import-pacman, check,
+  history, rollback, diff, query, search, info, files, repo, usage, build,
+  bootstrap, mark, deptest, groups, list, clean, file-db
+- [Configuration](#configuration)
+- [Pacman compatibility](#pacman-compatibility-matrix)
+- [Progress bars](#progress-bars)
+- [Environment variables](#environment-variables)
+- [Exit codes](#exit-codes)
+- [See also](#see-also)
+
 ---
 
 ## Global Flags
@@ -211,7 +224,7 @@ override). `pre-transaction.d`/`post-transaction.d` hooks (default
 `XPM_ROOT_DIR`, `XPM_ACTION`, `XPM_JOURNAL`, `XPM_PKG_NAMES` and
 `XPM_PKG_VERSIONS`; the pacman-style ALPM hooks under
 `/usr/share/libalpm/hooks` and `/etc/pacman.d/hooks` run as well. See
-`GENERATIONS.md`.
+`generations.md`.
 
 ```bash
 xpm history [OPTIONS]
@@ -688,7 +701,7 @@ xpm -Fq usr/bin/bash
 ## Configuration
 
 `/etc/xpm.conf` is TOML. The full example is
-[`etc/xpm.conf.example`](../etc/xpm.conf.example).
+[`etc/xpm.conf.example`](../../etc/xpm.conf.example).
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -824,8 +837,8 @@ xpm currently emits `0`, `1` and `2`; treat any other code as a failure.
 ## See Also
 
 - [Documentation index](README.md)
-- [Usage guide (English)](en/usage.md) / [Guía de uso (Español)](es/usage.md)
-- [Architecture (English)](en/architecture.md) / [Arquitectura (Español)](es/architecture.md)
-- [Configuration Reference](../etc/xpm.conf.example)
-- [Fetch Targets](FETCH_TARGETS.md)
-- [ROADMAP](../ROADMAP.md)
+- [Usage guide (English)](usage.md) / [Guía de uso (Español)](../es/usage.md)
+- [Architecture (English)](architecture.md) / [Arquitectura (Español)](../es/architecture.md)
+- [Configuration Reference](../../etc/xpm.conf.example)
+- [Fetch Targets](fetch-targets.md)
+- [ROADMAP](../../ROADMAP.md)

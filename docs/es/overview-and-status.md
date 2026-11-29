@@ -100,7 +100,7 @@ El `Cargo.toml` declara actualmente la versión `0.1.1`.
 ## Sobre el estado de los comandos
 
 No todos los subcomandos están totalmente cableados al motor. De
-`crates/xpm/src/main.rs`:
+`crates/xpm/src/commands/`:
 
 - `sync`, `install`, `build`, `bootstrap`, `remove`, `upgrade`, `repo` y
   `clean` despachan a lógica real de transacciones/descargas/build.

@@ -1,7 +1,8 @@
 # xpm — Uso
 
 Referencia de uso completa del binario `xpm`, basada en `crates/xpm/src/cli/`,
-`crates/xpm/src/commands/` y el README del proyecto.
+`crates/xpm/src/commands/` y el README del proyecto. Referencia de comandos:
+[`cli.md`](cli.md).
 
 ---
 
@@ -173,7 +174,7 @@ Flags habituales: `--chroot`, `--chroot-dir PATH`, `--chroot-install PKG`,
 `--preinstall PKG`, `--nodeps`, `--chroot-refresh`, `--chroot-ttl DAYS`,
 `--nocheck`, `--clean`, `--install`, `--as-deps`, `--as-explicit`,
 `--json PATH`, `--pkgdest`, `--srcdest`, `--builddir`. Lo que va tras `--`
-se pasa a makepkg. La tabla completa está en [`../CLI.md`](../CLI.md).
+se pasa a makepkg. La tabla completa está en [`cli.md`](cli.md).
 
 ### `bootstrap` — Preparar un root vacío
 
@@ -674,7 +675,7 @@ raíz de instalación no es `/`, xpm activa la integración de shell y crea shim
 ## Variables de entorno y códigos de salida
 
 `RUST_LOG` se respeta a través del `EnvFilter` de `tracing-subscriber` para controlar la
-verbosidad de los logs. `docs/CLI.md` documenta además `XPM_HOOKS_DIR`,
+verbosidad de los logs. [`cli.md`](cli.md) documenta además `XPM_HOOKS_DIR`,
 `XPM_ALPM_HOOKS_DIRS`, `XPM_PACMAN_SHIM`, `XPM_ALPM_HOOKS_NO_CHROOT`,
 `XPM_EXTRACT_WORKERS`, `XPM_NO_PROGRESS` y `X_GEN_STATE`. `XPM_CONFIG`,
 `XPM_CACHE_DIR` y `NO_COLOR` no los lee xpm; usa `--config`, `--cachedir` y `--no-color`.
@@ -685,10 +686,11 @@ Cualquier otro código debe tratarse como fallo.
 
 ## Referencias
 
-- Índice de documentación: [`../README.md`](../README.md)
-- Referencia CLI canónica: [`../CLI.md`](../CLI.md)
-- Objetivos de fetch y layout de mirrors: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
-- Guía rápida de install/upgrade: [`../INSTALL_AND_UPGRADE.md`](../INSTALL_AND_UPGRADE.md)
+- Índice de documentación: [`README.md`](README.md)
+- Referencia CLI: [`cli.md`](cli.md)
+- Objetivos de fetch y layout de mirrors: [`fetch-targets.md`](fetch-targets.md)
+- Guía rápida de install/upgrade: [`install-and-upgrade.md`](install-and-upgrade.md)
+- Repositorio firmado y keyring: [`signing.md`](signing.md)
 - Configuración de ejemplo: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)
 - Definición de comandos: [`../../crates/xpm/src/cli/`](../../crates/xpm/src/cli/),
   despacho: [`../../crates/xpm/src/commands/mod.rs`](../../crates/xpm/src/commands/mod.rs)

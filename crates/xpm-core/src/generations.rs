@@ -4,7 +4,7 @@
 //! (`x gen`, `equislinux/scripts`). xpm only *reads* the state; it never
 //! creates snapshots, manifests or boot entries.
 //!
-//! Layout (see `docs/GENERATIONS.md`):
+//! Layout (see `docs/en/generations.md`):
 //!
 //! ```text
 //! <state>/current                    default generation id (e.g. `0004`)

@@ -16,6 +16,12 @@ the main install path, and which interfaces should stay stable.
 - The native endpoint (`https://equislinux.github.io/x-repo/x/$arch`, separate
   from the pacman endpoint under `/repo/x86_64`) is published and validated
   with `xpm sync/search/deps/install`.
+- Repository sync supports conditional HTTP requests (ETag/304 with local
+  SHA-256 validation), parallel `.db`/`.files` downloads and stale `.files`
+  refresh.
+- Installs and safe upgrades can be extracted in parallel; package signature
+  verification uses the system `gpg` keyring and a cache for unchanged
+  artifacts.
 - The system itself is still provisioned with **pacman + the signed `[x]`
   repository**: `xpm` coexists as the native channel rather than replacing the
   production flow.
@@ -64,11 +70,12 @@ Arch repositories.
 - **Local database**: `/var/lib/xpm/local/<pkg>/` with `version`, `reason`,
   `origin`, `files`, `depends` and `provides` entries; sync DBs under
   `/var/lib/xpm/sync/`.
-- **Scriptlet contract**: bash functions sourced from `.INSTALL` with
-  `XPM_ROOT_DIR`, `XPM_PKG_NAME`, `XPM_PKG_VERSION` environment variables.
+- **Scriptlet contract**: shell functions from `.INSTALL` executed with
+  `/bin/sh` and `XPM_ROOT_DIR`, `XPM_PKG_NAME`, `XPM_PKG_VERSION` environment
+  variables.
 
 ## See also
 
 - Repo roadmap: `../../ROADMAP.md`
-- xpm/xpkg integration: [`../INTEGRATION.md`](../INTEGRATION.md)
-- Resolver architecture: [`../RESOLVER.md`](../RESOLVER.md)
+- xpm/xpkg integration: [`integration.md`](integration.md)
+- Resolver architecture: [`resolver.md`](resolver.md)

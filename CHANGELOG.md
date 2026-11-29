@@ -90,11 +90,13 @@ All notable changes to this project are documented in this file.
 - Added `ACKNOWLEDGMENTS.md` and a project attribution appendix to `LICENSE`.
 - Documented `xpm check --repair` in `xpm --help`, `xpm usage check` and
   `xpm usage commands`.
-- Expanded `docs/CLI.md` with every command and flag, added a documentation
+- Expanded the CLI reference with every command and flag, added a documentation
   index, and refreshed the usage, architecture, module-map, fetch-target and
   README references.
+- Moved English references under `docs/en/` and added Spanish versions of every
+  guide, including the CLI, fetch targets, generations, resolver and module map.
 - Updated `docs/en/architecture.md`, `docs/en/usage.md`,
-  `docs/en/overview-and-status.md` and `docs/GENERATIONS.md` to match the new
+  `docs/en/overview-and-status.md` and `docs/en/generations.md` to match the new
   layout.
 - Documented deferred duplication (archive/compression openers, `sha256_file`,
   local-database readers and the shared install/upgrade pipeline) instead of

@@ -1,7 +1,8 @@
 # xpm — Usage
 
 Complete usage reference for the `xpm` binary, based on `crates/xpm/src/cli/`,
-`crates/xpm/src/commands/`, and the project README.
+`crates/xpm/src/commands/`, and the project README. Canonical command reference:
+[`CLI.md`](cli.md).
 
 ---
 
@@ -170,7 +171,7 @@ Common flags: `--chroot`, `--chroot-dir PATH`, `--chroot-install PKG`,
 `--preinstall PKG`, `--nodeps`, `--chroot-refresh`, `--chroot-ttl DAYS`,
 `--nocheck`, `--clean`, `--install`, `--as-deps`, `--as-explicit`,
 `--json PATH`, `--pkgdest`, `--srcdest`, `--builddir`. Remaining arguments
-after `--` go to makepkg. See [`../CLI.md`](../CLI.md) for the full table.
+after `--` go to makepkg. See [`cli.md`](cli.md) for the full table.
 
 ### `bootstrap` — Bootstrap an empty root
 
@@ -667,7 +668,7 @@ installation root is not `/`, xpm enables shell integration and creates command 
 ## Environment variables and exit codes
 
 `RUST_LOG` is honoured through `tracing-subscriber`'s `EnvFilter` to control log verbosity.
-`docs/CLI.md` additionally documents `XPM_HOOKS_DIR`, `XPM_ALPM_HOOKS_DIRS`,
+`docs/en/cli.md` additionally documents `XPM_HOOKS_DIR`, `XPM_ALPM_HOOKS_DIRS`,
 `XPM_PACMAN_SHIM`, `XPM_ALPM_HOOKS_NO_CHROOT`, `XPM_EXTRACT_WORKERS`, `XPM_NO_PROGRESS`
 and `X_GEN_STATE`. `XPM_CONFIG`, `XPM_CACHE_DIR` and `NO_COLOR` are not read by xpm; use
 `--config`, `--cachedir` and `--no-color`.
@@ -677,10 +678,10 @@ transaction, check, etc.) and `2` CLI usage error (clap). Treat any other code a
 
 ## References
 
-- Documentation index: [`../README.md`](../README.md)
-- Canonical CLI reference: [`../CLI.md`](../CLI.md)
-- Fetch targets and mirror layout: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
-- Install/upgrade quick guide: [`../INSTALL_AND_UPGRADE.md`](../INSTALL_AND_UPGRADE.md)
+- Documentation index: [`README.md`](README.md)
+- Canonical CLI reference: [`cli.md`](cli.md)
+- Fetch targets and mirror layout: [`fetch-targets.md`](fetch-targets.md)
+- Install/upgrade quick guide: [`install-and-upgrade.md`](install-and-upgrade.md)
 - Example configuration: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)
 - Command definition: [`../../crates/xpm/src/cli/`](../../crates/xpm/src/cli/),
   dispatch: [`../../crates/xpm/src/commands/mod.rs`](../../crates/xpm/src/commands/mod.rs)

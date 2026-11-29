@@ -101,7 +101,7 @@ Key types:
   `sort_candidates` highest-first, `get_dependencies` mapping `depends` to requirements and
   `conflicts` to constrains).
 
-The README expresses the model as CNF clauses:
+The resolver model is expressed as CNF clauses:
 
 | Requirement | CNF clause | Meaning |
 |-------------|-----------|---------|
@@ -112,7 +112,7 @@ The README expresses the model as CNF clauses:
 The CLI uses the resolver: `commands/install` builds `PackageCandidate` values from the sync
 databases and calls `resolve_closure_with_installed`, while `commands/upgrade` builds the upgrade
 plan from `read_latest_remote_entries`/`Version::cmp_versions` and resolves replacements with
-`resolve_closure`. Library-level details and test coverage are in `docs/RESOLVER.md`.
+`resolve_closure`. Library-level details and test coverage are in `docs/en/resolver.md`.
 
 ## Package format
 
@@ -317,7 +317,7 @@ Signatures require the `gpg` binary at runtime; xpm does not link an OpenPGP C l
 ## References
 
 - Source tree index and "where do I find…": [`module-map.md`](module-map.md)
-- Resolver details and test coverage: [`../RESOLVER.md`](../RESOLVER.md)
-- Fetch targets and endpoints: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
-- Integration with xpkg: [`../INTEGRATION.md`](../INTEGRATION.md)
+- Resolver details and test coverage: [`resolver.md`](resolver.md)
+- Fetch targets and endpoints: [`fetch-targets.md`](fetch-targets.md)
+- Integration with xpkg: [`integration.md`](integration.md)
 - Example config: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)

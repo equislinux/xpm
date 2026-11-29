@@ -311,6 +311,6 @@ rsync -avz rsync://mirror.example.com/archlinux/core/os/x86_64/ \
 
 ## See Also
 
-- [CLI Reference](CLI.md)
-- [Configuration Example](../etc/xpm.conf.example)
-- [ROADMAP Phase 5](../ROADMAP.md) — Repository database implementation
+- [CLI Reference](cli.md)
+- [Configuration Example](../../etc/xpm.conf.example)
+- [ROADMAP Phase 5](../../ROADMAP.md) — Repository database implementation

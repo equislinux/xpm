@@ -1,7 +1,7 @@
 # xpm — Generation integration plan
 
 Context: X Linux versions the system with **generations** (immutable btrfs
-snapshot + manifest per change; `equislinux/scripts`, `docs/en/generations.md`).
+snapshot + manifest per change; `equislinux/scripts`, `docs/GENERATIONS.md`).
 `xpm` is today postponed (see `docs/en/future-integration.md`) but is the
 native package manager of the distribution. This document proposes the
 seams so that, when xpm is re-activated, its transactions are
@@ -185,5 +185,5 @@ the closure before journaling, and the journal records what was done.
    install).
 5. Version pinning consumed from the xpkg history index.
 
-See also: `../scripts/docs/en/generations.md` (engine),
+See also: `../scripts/docs/GENERATIONS.md` (engine),
 `../xpkg/docs/GENERATIONS.md` (version retention).

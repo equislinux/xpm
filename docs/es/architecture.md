@@ -52,8 +52,8 @@ La crate binaria (`xpm`) depende de `clap`, `anyhow`, `tracing`, `tracing-subscr
 `xpm-core` y `xpm-makepkg`. Toda la lógica de dominio vive en `xpm-core`; `main.rs` solo
 conecta el proceso.
 
-Ver [`../en/module-map.md`](../en/module-map.md) para el índice por archivo y la tabla
-"dónde encuentro…" (en inglés).
+Ver [`module-map.md`](module-map.md) para el índice por archivo y la tabla
+"dónde encuentro…".
 
 ## Flujo de despacho del CLI
 
@@ -80,6 +80,9 @@ implementación de `DependencyProvider`. Cuatro módulos:
 | `dependency` | `dependency.rs` | Parsing y matching de constraints de dependencia |
 | `types` | `types.rs` | Package pool y puente de interning hacia resolvo |
 | `provider` | `provider.rs` | `XpmProvider` implementando `Interner` + `DependencyProvider` de resolvo |
+| `plan/closure` | `plan/closure.rs` | Resolución de requisitos y orden de dependencias |
+| `plan/conflicts` | `plan/conflicts.rs` | Conflictos de la solución contra paquetes instalados |
+| `plan/sat` | `plan/sat.rs` | Helpers de interning del pool para las constraints del solver |
 
 Tipos clave:
 
@@ -98,7 +101,7 @@ Tipos clave:
   `sort_candidates` de mayor a menor, `get_dependencies` asignando `depends` a requirements y
   `conflicts` a constrains).
 
-El README expresa el modelo como cláusulas CNF:
+El modelo del resolver se expresa como cláusulas CNF:
 
 | Requisito | Cláusula CNF | Significado |
 |-----------|--------------|-------------|
@@ -106,11 +109,10 @@ El README expresa el modelo como cláusulas CNF:
 | Requisito raíz | `foo` | El paquete objetivo es obligatorio |
 | Conflicto | `!bar_v1 OR !bar_v2` | Versiones mutuamente excluyentes |
 
-Nota honesta: el resolver está implementado y testeado a nivel de librería (ver
-`docs/RESOLVER.md`), pero los handlers actuales de `install`/`upgrade` del CLI en `main.rs` no lo
-invocan — `install` selecciona un paquete por nombre exacto desde la base de datos sincronizada y
-`upgrade` compara versiones con `Version::cmp_versions`. Usar el solver desde el CLI es trabajo
-futuro.
+El CLI usa el resolver: `commands/install` construye los `PackageCandidate` desde las bases de
+sync y llama a `resolve_closure_with_installed`, mientras que `commands/upgrade` construye el plan
+desde `read_latest_remote_entries`/`Version::cmp_versions` y resuelve los reemplazos con
+`resolve_closure`. Los detalles de librería y cobertura de tests están en [`resolver.md`](resolver.md).
 
 ## Formato de paquete
 
@@ -315,7 +317,7 @@ Las firmas requieren el binario `gpg` en runtime; xpm no enlaza una librería C 
 
 ## Referencias
 
-- Detalles del resolver y cobertura de tests: [`../RESOLVER.md`](../RESOLVER.md)
-- Objetivos de fetch y endpoints: [`../FETCH_TARGETS.md`](../FETCH_TARGETS.md)
-- Integración con xpkg: [`../INTEGRATION.md`](../INTEGRATION.md)
+- Detalles del resolver y cobertura de tests: [`resolver.md`](resolver.md)
+- Objetivos de fetch y endpoints: [`fetch-targets.md`](fetch-targets.md)
+- Integración con xpkg: [`integration.md`](integration.md)
 - Config de ejemplo: [`../../etc/xpm.conf.example`](../../etc/xpm.conf.example)

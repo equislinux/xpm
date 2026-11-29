@@ -37,7 +37,7 @@ Both tools use the ALPM-compatible `.xp` format (`.tar.zst` archive):
 
 ## Scriptlet Execution
 
-When `xpm` processes a package that contains an `.INSTALL` file, it sources the scriptlets as bash functions:
+When `xpm` processes a package that contains an `.INSTALL` file, it executes the scriptlets as shell functions (`/bin/sh`):
 
 | Operation | Hooks called | Timing |
 |-----------|-------------|--------|
