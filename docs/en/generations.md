@@ -119,7 +119,7 @@ needs:
 - `<db_path>/local/<pkg>/files` — pacman-compatible manifest (`%FILES%` header,
   relative paths, directories with a trailing `/`) derived from the package's
   `.MTREE`, so it covers files, directories and symlinks. This is exactly what
-  `xgen_restore_pkg` (`scripts/install/helpers/xgen.sh`) consumes: it skips
+  `xgen_restore_pkg` (`scripts/legacy/xgen.sh`) consumes: it skips
   `%` lines and restores the rest. `xpm install`/`xpm upgrade` write it, and
   `xpm files <pkg>` reads it back.
 - `<db_path>/local/<pkg>/origin` — name of the repository the package came
