@@ -1,0 +1,26 @@
+# Maintainer: Xscriptor <dev@xscriptor.com>
+pkgname=xpm
+pkgver=0.1.1
+pkgrel=1
+pkgdesc="Rust package manager for X Linux"
+arch=('x86_64')
+url="https://github.com/equislinux/xpm"
+license=('GPL-3.0-or-later')
+options=('!debug')
+depends=('glibc' 'arch-install-scripts' 'gnupg')
+makedepends=('cargo' 'gcc' 'rust')
+source=()
+md5sums=()
+
+build() {
+    cd "$startdir/.."
+    env -u LDFLAGS -u CFLAGS -u CXXFLAGS cargo build --release --locked -p xpm
+}
+
+package() {
+    local src="$startdir/.."
+    install -Dm755 "$src/target/release/xpm" "$pkgdir/usr/bin/xpm"
+    install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/xpm/LICENSE"
+    install -Dm644 "$src/README.md" "$pkgdir/usr/share/doc/xpm/README.md"
+    install -Dm644 "$src/etc/xpm.conf.example" "$pkgdir/usr/share/xpm/xpm.conf.example"
+}
