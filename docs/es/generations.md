@@ -123,7 +123,7 @@ generaciones:
 - `<db_path>/local/<pkg>/files` — manifiesto compatible con pacman (cabecera
   `%FILES%`, rutas relativas, directorios con `/` final) derivado del `.MTREE`
   del paquete, así que cubre archivos, directorios y symlinks. Es exactamente
-  lo que consume `xgen_restore_pkg` (`scripts/install/helpers/xgen.sh`): ignora
+  lo que consume `xgen_restore_pkg` (`scripts/legacy/xgen.sh`): ignora
   las líneas `%` y restaura el resto. `xpm install`/`xpm upgrade` lo escriben y
   `xpm files <pkg>` lo lee.
 - `<db_path>/local/<pkg>/origin` — nombre del repositorio de origen; ausente en
