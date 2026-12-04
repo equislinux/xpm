@@ -2,7 +2,7 @@
 name = "xpm"
 version = "0.1.1"
 release = 1
-description = "Modern Rust-based package manager for X Distribution"
+description = "Rust package manager for X Linux"
 url = "https://github.com/equislinux/xpm"
 license = ["GPL-3.0-or-later"]
 arch = ["x86_64"]
@@ -16,23 +16,21 @@ urls = []
 
 [build]
 prepare = """
-REPO_ROOT=\"$(cd \"$startdir/../..\" && pwd)\"
-rm -rf \"$SRCDIR/xpm-src\"
-mkdir -p \"$SRCDIR/xpm-src\"
-cp -a \"$REPO_ROOT/.\" \"$SRCDIR/xpm-src/\"
-rm -rf \"$SRCDIR/xpm-src/target\"
+REPO_ROOT="$(cd "$startdir/../.." && pwd)"
+rm -rf "$SRCDIR/xpm-src"
+mkdir -p "$SRCDIR/xpm-src"
+cp -a "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/LICENSE" "$REPO_ROOT/README.md" "$REPO_ROOT/crates" "$REPO_ROOT/docs" "$REPO_ROOT/etc" "$SRCDIR/xpm-src/"
 """
 
 build = """
-cd \"$SRCDIR/xpm-src\"
-cargo build -p xpm --release --locked
+cd "$SRCDIR/xpm-src"
+env -u LDFLAGS -u CFLAGS -u CXXFLAGS cargo build --release --locked -p xpm
 """
 
 package = """
-cd \"$SRCDIR/xpm-src\"
-install -Dm755 \"target/release/xpm\" \"$PKGDIR/usr/bin/xpm\"
-install -Dm644 LICENSE \"$PKGDIR/usr/share/licenses/xpm/LICENSE\"
-install -Dm644 README.md \"$PKGDIR/usr/share/doc/xpm/README.md\"
-install -Dm644 ACKNOWLEDGMENTS.md \"$PKGDIR/usr/share/doc/xpm/ACKNOWLEDGMENTS.md\"
-install -Dm644 etc/xpm.conf.example \"$PKGDIR/usr/share/xpm/xpm.conf.example\"
+cd "$SRCDIR/xpm-src"
+install -Dm755 target/release/xpm "$PKGDIR/usr/bin/xpm"
+install -Dm644 LICENSE "$PKGDIR/usr/share/licenses/xpm/LICENSE"
+install -Dm644 README.md "$PKGDIR/usr/share/doc/xpm/README.md"
+install -Dm644 etc/xpm.conf.example "$PKGDIR/usr/share/xpm/xpm.conf.example"
 """

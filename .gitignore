@@ -15,3 +15,12 @@ Thumbs.db
 
 # Debug
 *.pdb
+
+# Release artifacts
+/dist/
+
+# Local package build artifacts
+/packaging/src/
+/packaging/pkg/
+/packaging/*.pkg.tar.zst
+/packaging/*.pkg.tar.zst.sig
