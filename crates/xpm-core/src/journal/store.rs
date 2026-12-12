@@ -14,6 +14,12 @@ pub struct Journal {
     /// `running`, `ok` or `failed`.
     pub result: String,
     pub packages: Vec<JournalPackage>,
+    /// Built-in policy actions executed after the commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<JournalAction>,
+    /// Packages/operations covered by an explicit `--force` transaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forced: Vec<JournalForce>,
     pub error: Option<String>,
     /// Generation id active when the transaction was finalized (read from the
     /// generations state directory; `None` when generations are unavailable).
@@ -44,6 +50,8 @@ impl Journal {
             finished: None,
             result: "running".to_string(),
             packages,
+            actions: Vec::new(),
+            forced: Vec::new(),
             error: None,
             generation: None,
             path,

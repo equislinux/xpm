@@ -16,6 +16,7 @@ use std::time::SystemTime;
 use crate::error::{XpmError, XpmResult};
 use crate::hooks::{HookChain, HookContext, OperationType, ScriptletMode};
 use crate::install_reason::InstallReason;
+use crate::kernel_policy::KernelPolicy;
 use crate::package::{PackageMeta, PackageMetadata};
 use crate::progress::{self, BarFill, OperationProgress};
 
@@ -49,6 +50,7 @@ pub struct Transaction {
     shell_integration: bool,
     save_configs: bool,
     scriptlet_mode: ScriptletMode,
+    kernel_policy: Option<Arc<KernelPolicy>>,
     parallel_upgrade_extract: bool,
     metadata_cache: std::collections::HashMap<PathBuf, Arc<PackageMetadata>>,
     transaction_paths: Option<Arc<std::collections::HashSet<String>>>,
@@ -80,6 +82,7 @@ impl Transaction {
             shell_integration: false,
             save_configs: true,
             scriptlet_mode: ScriptletMode::Auto,
+            kernel_policy: None,
             parallel_upgrade_extract: false,
             metadata_cache: std::collections::HashMap::new(),
             transaction_paths: None,
@@ -104,6 +107,22 @@ impl Transaction {
 
     pub fn set_scriptlet_mode(&mut self, mode: ScriptletMode) {
         self.scriptlet_mode = mode;
+    }
+
+    /// Attach the Kavrion kernel policy to the transaction. It is available to
+    /// scriptlet and ALPM-hook filtering and to the post-commit actions.
+    pub fn set_kernel_policy(&mut self, policy: Arc<KernelPolicy>) {
+        self.kernel_policy = Some(policy);
+    }
+
+    /// Active kernel policy, if one was attached.
+    pub fn kernel_policy(&self) -> Option<&KernelPolicy> {
+        self.kernel_policy.as_deref()
+    }
+
+    /// Target filesystem root for this transaction.
+    pub fn root_dir(&self) -> &Path {
+        &self.root_dir
     }
 
     /// Opt in to parallel extraction of safe upgrades (default `false`).

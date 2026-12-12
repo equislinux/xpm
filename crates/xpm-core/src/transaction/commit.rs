@@ -217,6 +217,7 @@ impl Transaction {
         let local_db_dir = self.local_db_dir.clone();
         let save_configs = self.save_configs;
         let scriptlet_mode = self.scriptlet_mode;
+        let kernel_policy = self.kernel_policy.clone();
         let transaction_paths = self.transaction_paths.clone();
         std::thread::scope(|scope| {
             for _ in 0..workers {
@@ -231,6 +232,7 @@ impl Transaction {
                         &local_db_dir,
                         save_configs,
                         scriptlet_mode,
+                        kernel_policy.clone(),
                         transaction_paths.clone(),
                         op,
                         metadata,

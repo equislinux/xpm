@@ -249,7 +249,7 @@ pub(super) fn cmd_rollback(
     }
 
     tx.set_transaction_paths(Arc::new(transaction_paths));
-    commit_transaction(config, "rollback", journal_pkgs, Vec::new(), &mut tx)?;
+    commit_transaction(config, "rollback", journal_pkgs, Vec::new(), false, &mut tx)?;
 
     println!(":: Rollback complete ({} operation(s)).", plan.ops.len());
     Ok(())

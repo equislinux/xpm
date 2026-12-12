@@ -22,7 +22,7 @@ mod recovery;
 mod store;
 mod time;
 
-pub use entry::JournalPackage;
+pub use entry::{JournalAction, JournalForce, JournalPackage};
 pub use recovery::{reconcile_running, RecoveryReport};
 pub use store::Journal;
 pub use time::{iso8601, now_epoch};

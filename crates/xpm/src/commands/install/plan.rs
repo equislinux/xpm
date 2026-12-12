@@ -1,6 +1,7 @@
 //! Install planning: local files, dependency resolution and --print.
 
 use super::*;
+use xpm_core::kernel_policy::KernelPolicy;
 
 pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Option<InstallPlan>> {
     if args.as_deps && args.as_explicit {
@@ -36,10 +37,29 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
         }
     }
 
+    let policy = KernelPolicy::load_system().context("kernel policy")?;
+    let profile = policy.active_profile().context("kernel policy profile")?;
+    let assumed = assume_installed_candidates(&args.assume_installed)
+        .context("invalid --assume-installed")?;
+    let explicit_specs: Vec<String> = package_names.iter().map(|name| (*name).clone()).collect();
+    let mut policy_warnings =
+        policy.check_requirements_with_assumed(&profile, &explicit_specs, &assumed, args.force)?;
+    let local_names_vec: Vec<String> = local_names.iter().cloned().collect();
+    policy_warnings.extend(policy.check_requirements_with_assumed(
+        &profile,
+        &local_names_vec,
+        &assumed,
+        args.force,
+    )?);
+
     println!(
         ":: Resolving dependencies for: {}",
         args.packages.join(", ")
     );
+    println!(":: Kernel policy: profile {profile}");
+    for warning in &policy_warnings {
+        println!(":: policy: {warning}");
+    }
 
     let arch = config
         .options
@@ -49,8 +69,6 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
     let sync_dir = config.options.db_path.join("sync");
     let cache_dir = &config.options.cache_dir;
     let local_db_dir = config.options.db_path.join("local");
-    let assumed = assume_installed_candidates(&args.assume_installed)
-        .context("invalid --assume-installed")?;
     std::fs::create_dir_all(cache_dir)
         .with_context(|| format!("failed to create cache dir {}", cache_dir.display()))?;
 
@@ -68,6 +86,9 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
                 format!("failed to parse sync db {}", display_rel_or_abs(&db_path))
             })?;
             for entry in db.entries {
+                if !policy.candidate_allowed(&profile, &entry.name, args.force) {
+                    continue;
+                }
                 candidates.push(resolver_candidate(&repo.name, &entry));
                 sync_entries.push((repo.clone(), entry));
             }
@@ -115,6 +136,42 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
             }
         }
 
+        // Versioned `linux` dependencies declared directly by the packages
+        // the user asked for get a policy-specific diagnostic before the
+        // solver turns them into a generic conflict. Transitive dependencies
+        // still surface through the resolver.
+        let mut direct_packages: Vec<(String, Vec<String>)> = Vec::new();
+        for spec in &expanded_names {
+            let Ok(requirement) = Requirement::parse(spec) else {
+                continue;
+            };
+            for (repo, entry) in &sync_entries {
+                if entry.name == requirement.name
+                    && requirement
+                        .repo
+                        .as_deref()
+                        .is_none_or(|name| name == repo.name)
+                {
+                    direct_packages.push((entry.name.clone(), entry.depends.clone()));
+                }
+            }
+        }
+        for (_, metadata) in &local_metadata {
+            direct_packages.push((metadata.meta.name.clone(), metadata.meta.depends.clone()));
+        }
+        direct_packages.sort();
+        direct_packages.dedup();
+        for warning in policy.check_direct_versioned_linux_dependencies(
+            &direct_packages,
+            &assumed,
+            args.force,
+        )? {
+            if !policy_warnings.contains(&warning) {
+                println!(":: policy: {warning}");
+                policy_warnings.push(warning);
+            }
+        }
+
         let requirements = expanded_names
             .iter()
             .map(|spec| Requirement::parse(spec))
@@ -128,6 +185,12 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
                     expanded_names.join(", ")
                 )
             })?;
+
+        for warning in policy.check_plan_with_assumed(&profile, &plan, &assumed, args.force)? {
+            if !policy_warnings.contains(&warning) {
+                println!(":: policy: {warning}");
+            }
+        }
 
         // Record explicit requests that are satisfied through `provides` so
         // the user sees the substitution in both --print and normal output.

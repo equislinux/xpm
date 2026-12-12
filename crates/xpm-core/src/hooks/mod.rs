@@ -19,6 +19,7 @@ use xz2::read::XzDecoder;
 use zstd::Decoder;
 
 use crate::error::{XpmError, XpmResult};
+use crate::kernel_policy::KernelPolicy;
 
 /// Extension appended when a modified configuration file must be preserved.
 const PACNEW_SUFFIX: &str = ".pacnew";
@@ -64,6 +65,10 @@ pub struct HookContext {
     pub save_configs: bool,
     pub shell_integration: bool,
     pub scriptlet_mode: ScriptletMode,
+    /// Kavrion kernel policy active for this transaction. Hooks consult it to
+    /// skip protected scriptlets; `None` means no policy is attached (for
+    /// example, a rollback driven outside the install/upgrade/remove paths).
+    pub kernel_policy: Option<Arc<KernelPolicy>>,
     /// Metadata parsed once by the install/upgrade loop. When present the
     /// hooks avoid reopening the package archive just to read .PKGINFO,
     /// .MTREE or .INSTALL.

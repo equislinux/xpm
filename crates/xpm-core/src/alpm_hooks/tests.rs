@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel_policy::KernelPolicy;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
 
@@ -221,6 +222,7 @@ fn runs_hook_with_targets_on_stdin() {
         &tx,
         Path::new("/"),
         Path::new("/var/lib/xpm"),
+        None,
         |_| true,
     )
     .expect("run");
@@ -260,6 +262,7 @@ fn runs_hook_with_quoted_exec_arguments() {
         &tx,
         Path::new("/"),
         Path::new("/var/lib/xpm"),
+        None,
         |_| true,
     )
     .expect("run");
@@ -304,4 +307,94 @@ fn enforce_failures_aborts_only_on_pre_with_flag() {
     };
     let warnings = enforce_failures(HookWhen::PostTransaction, &[post]).expect("post never aborts");
     assert_eq!(warnings.len(), 1);
+}
+
+#[test]
+fn policy_skips_denied_targets_and_commands() {
+    let tmp = TempDir::new().expect("tmp");
+    let allowed = tmp.path().join("allowed.sh");
+    let denied_target = tmp.path().join("denied-target.sh");
+    let denied_command = tmp.path().join("denied-command.sh");
+    let allowed_marker = tmp.path().join("allowed.marker");
+    let target_marker = tmp.path().join("target.marker");
+    let command_marker = tmp.path().join("command.marker");
+
+    for (path, marker) in [
+        (&allowed, &allowed_marker),
+        (&denied_target, &target_marker),
+        (&denied_command, &command_marker),
+    ] {
+        fs::write(path, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))
+            .expect("write script");
+        let mut perms = fs::metadata(path).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).expect("chmod");
+    }
+
+    let policy = KernelPolicy::parse(&format!(
+        r#"
+schema = 1
+name = "kavrion-kernel-policy"
+[kernel]
+provider = "kavrion-kernel"
+provider_provides = ["linux"]
+[profiles.kavrion]
+[profiles.arch-compat]
+[hooks]
+deny_targets = ["linux"]
+deny_commands = ["{}"]
+"#,
+        denied_command.display()
+    ))
+    .expect("policy");
+
+    let hooks = vec![
+        parse_hook(
+            "10-target.hook",
+            &format!(
+                "[Trigger]\nType = Package\nTarget = linux\n\n[Action]\nWhen = PreTransaction\nExec = {}\n",
+                denied_target.display()
+            ),
+        )
+        .expect("target hook"),
+        parse_hook(
+            "20-command.hook",
+            &format!(
+                "[Trigger]\nType = Package\nTarget = kitty\n\n[Action]\nWhen = PreTransaction\nExec = {}\n",
+                denied_command.display()
+            ),
+        )
+        .expect("command hook"),
+        parse_hook(
+            "30-allowed.hook",
+            &format!(
+                "[Trigger]\nType = Package\nTarget = kitty\n\n[Action]\nWhen = PreTransaction\nExec = {}\n",
+                allowed.display()
+            ),
+        )
+        .expect("allowed hook"),
+    ];
+    let tx = HookTransaction {
+        packages: vec![
+            ("linux", HookOperation::Install),
+            ("kitty", HookOperation::Install),
+        ],
+        paths: Vec::new(),
+    };
+
+    let failures = run_hooks(
+        &hooks,
+        HookWhen::PreTransaction,
+        &tx,
+        Path::new("/"),
+        Path::new("/var/lib/xpm"),
+        Some(&policy),
+        |_| true,
+    )
+    .expect("run");
+
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(allowed_marker.exists(), "allowed hook must run");
+    assert!(!target_marker.exists(), "denied target must not run");
+    assert!(!command_marker.exists(), "denied command must not run");
 }

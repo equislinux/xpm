@@ -109,6 +109,28 @@ pub(super) fn run_scriptlet_functions(
         return Ok(());
     }
 
+    if let Some(policy) = &context.kernel_policy {
+        if policy.scriptlet_skipped(&context.pkg_name) {
+            if context.scriptlet_mode == ScriptletMode::Require {
+                println!(
+                    ":: policy: scriptlet skip for {} overridden by --scriptlets require",
+                    context.pkg_name
+                );
+                tracing::warn!(
+                    package = %context.pkg_name,
+                    "kernel policy would skip this scriptlet, but --scriptlets require was requested"
+                );
+            } else {
+                println!(":: policy: scriptlet skipped for {}", context.pkg_name);
+                tracing::info!(
+                    package = %context.pkg_name,
+                    "package scriptlet skipped by kernel policy"
+                );
+                return Ok(());
+            }
+        }
+    }
+
     let chrooted = context.root_dir != Path::new("/");
     if chrooted && !context.root_dir.join("bin/sh").exists() {
         let message = format!(

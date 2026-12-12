@@ -25,11 +25,15 @@ pub struct RemoveArgs {
     /// Remove configuration files as well (purge).
     #[arg(long, short = 'n')]
     pub nosave: bool,
+
+    /// Remove protected packages and override policy protect rules (never denials).
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, clap::Args)]
 pub struct UpgradeArgs {
-    /// Force reinstallation of up-to-date packages.
+    /// Force reinstallation of up-to-date packages and override policy blocks.
     #[arg(long)]
     pub force: bool,
 

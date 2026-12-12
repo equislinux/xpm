@@ -164,6 +164,9 @@ pub enum Command {
 
     /// Display detailed usage information and guides.
     Usage(HelpArgs),
+
+    /// Inspect Kavrion kernel policy, profiles, providers and modules.
+    Kavrion(KavrionArgs),
 }
 
 mod args;

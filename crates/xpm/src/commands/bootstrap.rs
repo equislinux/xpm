@@ -71,6 +71,7 @@ pub(super) fn cmd_bootstrap(
         overwrite: Vec::new(),
         ignore_groups: Vec::new(),
         assume_installed: Vec::new(),
+        force: false,
     };
     boot.options.scriptlet_mode = xpm_core::hooks::ScriptletMode::Skip;
     cmd_install(&boot, &base, true)?;
@@ -91,6 +92,7 @@ pub(super) fn cmd_bootstrap(
         overwrite: Vec::new(),
         ignore_groups: Vec::new(),
         assume_installed: Vec::new(),
+        force: false,
     };
     boot.options.scriptlet_mode = xpm_core::hooks::ScriptletMode::Auto;
     cmd_install(&boot, &install, true)?;

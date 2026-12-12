@@ -15,6 +15,7 @@ mod help;
 mod history;
 mod install;
 mod installed;
+mod kavrion;
 mod misc;
 mod query;
 mod remove;
@@ -42,7 +43,8 @@ use xpm_core::deptest::{self, InstalledDependency};
 use xpm_core::generations;
 use xpm_core::groups;
 use xpm_core::install_reason::{mark_packages, retain_by_reason, InstallReason};
-use xpm_core::journal::{Journal, JournalPackage};
+use xpm_core::journal::{Journal, JournalAction, JournalForce, JournalPackage};
+use xpm_core::kernel_policy::KernelPolicy;
 use xpm_core::local_db;
 use xpm_core::orphans::{find_orphans, InstalledPackage};
 use xpm_core::package::{read_metadata, PackageMeta, PackageMetadata};
@@ -90,6 +92,13 @@ use transaction::{
 };
 use upgrade::cmd_upgrade;
 
+/// Loads and validates the Kavrion kernel policy for a transaction.
+pub(super) fn load_kernel_policy() -> Result<Arc<KernelPolicy>> {
+    Ok(Arc::new(
+        KernelPolicy::load_system().context("kernel policy")?,
+    ))
+}
+
 /// Routes the parsed CLI command to its implementation.
 pub(crate) fn dispatch(cli: &Cli, config: &XpmConfig, host_gpg_dir: &Path) -> Result<()> {
     match &cli.command {
@@ -116,5 +125,6 @@ pub(crate) fn dispatch(cli: &Cli, config: &XpmConfig, host_gpg_dir: &Path) -> Re
         Command::Clean(args) => cmd_clean(config, args, cli.no_confirm),
         Command::FileDb(args) => cmd_file_db(config, args),
         Command::Usage(args) => cmd_help(args),
+        Command::Kavrion(args) => kavrion::cmd_kavrion(config, args),
     }
 }

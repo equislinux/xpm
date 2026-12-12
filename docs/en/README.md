@@ -15,6 +15,8 @@ Project version: `0.1.1`. The canonical command reference is [`cli.md`](cli.md).
 
 - [Fetch targets](fetch-targets.md) — repository layout, mirror URLs and network behavior.
 - [Install and upgrade](install-and-upgrade.md) — install/upgrade quick guide.
+- [Kavrion kernel policy](kernel-policy.md) — policy data, `--force` and the active profile.
+- [Kavrion integration](kavrion-integration.md) — `xpm kavrion` commands, module metadata/index and versioned `linux` diagnostics.
 - [Signing and keyring](signing.md) — signed repository bootstrap and signature troubleshooting.
 - [Generations](generations.md) — generations, snapshots and boot integration.
 - [Resolver](resolver.md) — dependency resolver and provider model.

@@ -57,6 +57,13 @@ pub(super) fn cmd_remove(
         return Ok(());
     }
 
+    let policy = load_kernel_policy()?;
+    let profile = policy.active_profile().context("kernel policy profile")?;
+    println!(":: Kernel policy: profile {profile}");
+    for warning in policy.check_removals(&profile, &plan, args.force)? {
+        println!(":: policy: {warning}");
+    }
+
     println!(":: Removing packages: {}", plan.join(", "));
     if args.recursive >= 1 {
         println!("   (including unneeded dependencies)");
@@ -72,6 +79,7 @@ pub(super) fn cmd_remove(
         config.options.shell_integration && config.options.root_dir != Path::new("/"),
     );
     tx.set_scriptlet_mode(config.options.scriptlet_mode);
+    tx.set_kernel_policy(policy);
     tx.set_save_configs(!args.nosave);
 
     // Add remove operations for each package.
@@ -91,7 +99,14 @@ pub(super) fn cmd_remove(
 
     // Phase 2/3: prepare, commit, hooks and journal.
     let hook_paths = hook_paths_for_removals(&local_db_dir, &plan)?;
-    commit_transaction(config, "remove", journal_pkgs, hook_paths, &mut tx)?;
+    commit_transaction(
+        config,
+        "remove",
+        journal_pkgs,
+        hook_paths,
+        args.force,
+        &mut tx,
+    )?;
 
     println!(":: {} package(s) removed successfully.", plan.len());
     if config.options.root_dir != Path::new("/") {

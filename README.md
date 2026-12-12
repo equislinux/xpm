@@ -21,6 +21,7 @@
             <li><a href="docs/en/architecture.md">Architecture (English)</a> / <a href="docs/es/architecture.md">Arquitectura (Español)</a></li>
             <li><a href="docs/en/overview-and-status.md">Overview and status</a> / <a href="docs/es/overview-and-status.md">Resumen y estado</a></li>
             <li><a href="docs/en/module-map.md">Module map</a> / <a href="docs/es/module-map.md">Mapa de módulos</a></li>
+            <li><a href="docs/en/kavrion-integration.md">Kavrion integration</a> / <a href="docs/es/kavrion-integration.md">Integración con Kavrion</a> — <code>xpm kavrion</code>, modules and versioned <code>linux</code> diagnostics</li>
         </ul>
     </li>
     <li><strong>Operations</strong>

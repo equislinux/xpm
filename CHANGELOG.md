@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Kavrion kernel policy engine in `xpm-core` (`kernel_policy`): schema 1 TOML,
+  built-in Arch-kernel safety floor, `kavrion`/`arch-compat` profiles, local
+  overlays, request and plan checks, hook/action validation and
+  `candidate_allowed` filtering.
+- `xpm install --force` overrides policy `block` rules for one transaction and
+  warns; it never overrides `deny` rules or signature verification.
+- `install` filters policy-blocked candidates before dependency resolution and
+  checks the resolved plan, so `kavrion-kernel` satisfies `linux` without the
+  Arch kernel winning through `provides`.
+- Transaction enforcement: `[hooks].skip_scriptlets` skips matching `.INSTALL`
+  scriptlets in auto mode, `[hooks].deny_targets`/`deny_commands` skip ALPM
+  hooks, and `[[actions]]` run after commit (`kernel-sync`,
+  `policy-reload`/`module-index`; `boot-sync` warns until implemented).
+  Executed and skipped actions are recorded in the journal.
+- `remove` enforces `protect` and `deny` rules (`--force` overrides `protect`
+  only), and `upgrade` filters blocked candidates, checks the plan and blocks
+  blocked kernels unless `--force`.
+- Transactions run with `--force` record a compatible `forced` journal array
+  with the package, operation and `policy --force` reason.
+- New `xpm kavrion` namespace: `status`, `profile`, `policy`
+  (`show`/`check`/`rules`), `modules` (`list`/`index`/`check`) and
+  `providers`, with `--json` output and `--root` support. `profile` writes
+  `/etc/kavrion/profile` atomically and validates the name against the policy.
+- `xpm-core::kavrion_modules` parses schema 1 module metadata, validates the
+  file stem, kernel directory and `module-abi`, and generates the consolidated
+  `modules.dep` index atomically and idempotently. The `module-index` policy
+  action now uses it and records the result in the journal.
+- Versioned `linux` requests and direct versioned dependencies of explicit
+  packages now fail with a policy diagnostic before dependency resolution,
+  naming the provider (or the declaring package) and pointing to
+  `--assume-installed linux=<version>` or `--force`. Transitive versioned
+  dependencies keep the generic resolver conflict.
+- Docs: `docs/en/kavrion-integration.md`, `docs/es/kavrion-integration.md`,
+  CLI/README links and updated `kernel-policy.md` in both languages.
+
 ## [0.1.1] - 2026-11-28
 
 ### Performance

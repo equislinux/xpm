@@ -90,3 +90,27 @@ impl JournalPackage {
         }
     }
 }
+
+/// One built-in policy action executed after a successful commit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JournalAction {
+    /// Package whose policy action ran.
+    pub package: String,
+    /// Action name from the policy (`kernel-sync`, `policy-reload`, ...).
+    pub action: String,
+    /// Transaction operation that triggered it (`install`, `upgrade`, `remove`).
+    pub operation: String,
+    /// `ok`, `skipped: ...` or `failed: ...`.
+    pub result: String,
+}
+
+/// One package/operation affected by an explicit `--force` transaction.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JournalForce {
+    /// Package the operation applies to.
+    pub package: String,
+    /// `install`, `upgrade` or `remove`.
+    pub operation: String,
+    /// Human-readable reason (`policy --force`).
+    pub reason: String,
+}

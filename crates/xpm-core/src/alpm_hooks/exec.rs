@@ -1,6 +1,7 @@
 //! Hook execution: argv splitting, chrooting and the pacman query shim.
 
 use super::*;
+use crate::kernel_policy::KernelPolicy;
 use crate::shell::shell_quote;
 
 /// Split a pacman hook `Exec` line into argv, honoring single/double quotes
@@ -176,6 +177,7 @@ pub fn run_hooks(
     tx: &HookTransaction<'_>,
     root: &Path,
     db_path: &Path,
+    policy: Option<&KernelPolicy>,
     mut installed: impl FnMut(&str) -> bool,
 ) -> XpmResult<Vec<HookFailure>> {
     let chroot = root != Path::new("/") && std::env::var_os("XPM_ALPM_HOOKS_NO_CHROOT").is_none();
@@ -210,6 +212,28 @@ pub fn run_hooks(
                 continue;
             }
         };
+
+        let targets = hook.matched_targets(tx);
+
+        // Kernel policy: never run a hook whose command or any matched target
+        // is denied. Denied hooks are skipped, not reported as failures.
+        if let Some(policy) = policy {
+            let denied = policy.hook_denied(None, Some(&argv[0])).or_else(|| {
+                targets
+                    .iter()
+                    .find_map(|target| policy.hook_denied(Some(target), None))
+            });
+            if let Some(reason) = denied {
+                println!(":: policy: ALPM hook {} skipped: {reason}", hook.name);
+                tracing::info!(
+                    hook = %hook.name,
+                    targets = ?targets,
+                    %reason,
+                    "ALPM hook skipped by kernel policy"
+                );
+                continue;
+            }
+        }
 
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]);
@@ -248,7 +272,6 @@ pub fn run_hooks(
         if hook.needs_targets {
             if let Some(mut stdin) = child.stdin.take() {
                 use std::io::Write;
-                let targets = hook.matched_targets(tx);
                 let _ = stdin.write_all((targets.join("\n") + "\n").as_bytes());
             }
         }

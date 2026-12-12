@@ -8,7 +8,7 @@ La versión en inglés está en [`../en/cli.md`](../en/cli.md).
 - [Flags globales](#flags-globales)
 - [Comandos](#comandos) — sync, install, remove, upgrade, import-pacman, check,
   history, rollback, diff, query, search, info, files, repo, usage, build,
-  bootstrap, mark, deptest, groups, list, clean, file-db
+  bootstrap, mark, deptest, groups, list, clean, file-db, kavrion
 - [Configuración](#configuración)
 - [Compatibilidad con pacman](#matriz-de-compatibilidad-con-pacman)
 - [Barras de progreso](#barras-de-progreso)
@@ -105,6 +105,7 @@ xpm S <PACKAGES>... [OPTIONS]    # alias estilo pacman
 | `--overwrite` | — | Permite archivos en conflicto que casen con PATTERN (repetible, `!` niega) |
 | `--ignoregroup` | — | Aceptado por compatibilidad pacman; solo lo aplica `xpm upgrade` |
 | `--assume-installed` | — | Asume `PKG=VER` instalado durante la resolución |
+| `--force` | — | Anula reglas `block` de la política de kernels en esta instalación (nunca `deny`) |
 
 **Ejemplos:**
 
@@ -133,6 +134,7 @@ xpm R <PACKAGES>... [OPTIONS]    # alias estilo pacman
 | `--cascade` | — | Elimina paquetes que dependen de los objetivos (`-Rc`) |
 | `--unneeded` | `-u` | Conserva objetivos aún requeridos por otro paquete (`-Ru`) |
 | `--nosave` | `-n` | Elimina también archivos de configuración (purga) |
+| `--force` | — | Elimina paquetes protegidos y anula reglas `protect` de la política (nunca `deny`) |
 
 **Ejemplos:**
 
@@ -155,7 +157,7 @@ xpm Su [OPTIONS]          # alias estilo pacman
 
 | Flag | Corta | Descripción |
 |------|-------|-------------|
-| `--force` | — | Fuerza la reinstalación de paquetes ya al día |
+| `--force` | — | Fuerza la reinstalación de paquetes ya al día y anula reglas `block` de la política |
 | `--ignore` | — | Omite paquetes concretos (repetible) |
 | `--print` | `-p` | Imprime el plan sin descargar ni instalar |
 | `--download-only` | `-w` | Descarga sin confirmar la actualización |
@@ -696,6 +698,44 @@ xpm -Fq usr/bin/bash
 ```
 
 ---
+
+### `kavrion` — Política, perfiles y módulos de Kavrion
+
+Consulta la política de kernels Kavrion, el perfil activo, el proveedor de
+`linux` y los módulos KMA instalados. Todos los comandos respetan `--root` y
+las rutas de configuración. Solo `profile` y `modules index` modifican el
+sistema.
+
+```bash
+xpm kavrion status [--json]
+xpm kavrion profile [NAME] [--dry-run] [--json]
+xpm kavrion policy [show|check|rules] [--json]
+xpm kavrion modules [list|index|check] [--json]
+xpm kavrion providers [--json]
+```
+
+| Subcomando | Descripción |
+|------------|-------------|
+| `status` | Perfil activo, ruta/estado de la política, proveedor, módulos y paquetes protegidos |
+| `profile` | Consulta, simulación o cambio atómico de `<root>/etc/kavrion/profile`; valida el nombre contra la política |
+| `policy` | `show` (por defecto), `check` (sale con 1 si la política no valida) o `rules` |
+| `modules` | `list` (por defecto), `index` (`modules.dep` atómico e idempotente) o `check` (metadata, kernel y ABI) |
+| `providers` | Mapeo `linux` -> proveedor y kernels/patrones bloqueados |
+
+```bash
+xpm kavrion status
+xpm kavrion profile arch-compat --dry-run
+xpm kavrion policy check
+xpm kavrion modules check --json
+xpm kavrion modules index
+xpm kavrion providers --json
+```
+
+Los paquetes de módulo instalan `<kernel>/<name>.kmod` y
+`<kernel>/<name>.toml` bajo `/usr/lib/kavrion/modules`. El índice escribe una
+línea estable por módulo: `name<TAB>version<TAB>kernel<TAB>kernel/name.kmod`.
+Consulta [Integración con Kavrion](kavrion-integration.md) para el esquema de
+metadatos, la validación y el diagnóstico de `linux` versionado.
 
 ## Configuración
 

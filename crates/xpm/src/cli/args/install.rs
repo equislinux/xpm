@@ -41,4 +41,8 @@ pub struct InstallArgs {
     /// Assume package=version is installed for dependency resolution.
     #[arg(long = "assume-installed", value_name = "PKG=VER")]
     pub assume_installed: Vec<String>,
+
+    /// Override kernel policy block rules for this install (never denials or signatures).
+    #[arg(long)]
+    pub force: bool,
 }

@@ -50,6 +50,12 @@ pub enum XpmError {
     #[error("package error: {0}")]
     Package(String),
 
+    #[error("kernel policy error: {0}")]
+    Policy(String),
+
+    #[error("Kavrion module error: {0}")]
+    Module(String),
+
     #[error("{0}")]
     Other(String),
 }

@@ -288,3 +288,95 @@ fn reconcile_running_skips_uncommitted_versions() {
     let loaded = Journal::load(&journal.path).expect("load journal");
     assert_eq!(loaded.result, "recovered");
 }
+
+#[test]
+fn policy_actions_roundtrip_and_legacy_defaults() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut journal = Journal::start(
+        tmp.path(),
+        "install",
+        Path::new("/"),
+        vec![JournalPackage::install("kavrion-kernel", "1.0-1")],
+    )
+    .expect("start");
+    journal.actions.push(JournalAction {
+        package: "kavrion-kernel".to_string(),
+        action: "kernel-sync".to_string(),
+        operation: "install".to_string(),
+        result: "ok".to_string(),
+    });
+    journal.finish("ok", None).expect("finish");
+
+    let loaded = Journal::load(&journal.path).expect("load");
+    assert_eq!(loaded.actions.len(), 1);
+    assert_eq!(loaded.actions[0].action, "kernel-sync");
+    assert_eq!(loaded.actions[0].result, "ok");
+    assert!(loaded.to_json().contains("\"kernel-sync\""));
+
+    // A journal without `actions` still parses and starts with an empty list.
+    let legacy = tmp.path().join("legacy.json");
+    fs::write(
+        &legacy,
+        r#"{
+                "schema": 1,
+                "id": "1000-1",
+                "action": "install",
+                "root_dir": "/",
+                "started": 1000,
+                "finished": 1001,
+                "result": "ok",
+                "packages": [],
+                "error": null
+            }"#,
+    )
+    .expect("legacy");
+    assert!(Journal::load(&legacy)
+        .expect("legacy journal")
+        .actions
+        .is_empty());
+}
+
+#[test]
+fn forced_packages_roundtrip_and_legacy_defaults() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut journal = Journal::start(
+        tmp.path(),
+        "remove",
+        Path::new("/"),
+        vec![JournalPackage::remove("kavrion-kernel", "1.0-1")],
+    )
+    .expect("start");
+    journal.forced.push(JournalForce {
+        package: "kavrion-kernel".to_string(),
+        operation: "remove".to_string(),
+        reason: "policy --force".to_string(),
+    });
+    journal.finish("ok", None).expect("finish");
+
+    let loaded = Journal::load(&journal.path).expect("load");
+    assert_eq!(loaded.forced.len(), 1);
+    assert_eq!(loaded.forced[0].package, "kavrion-kernel");
+    assert_eq!(loaded.forced[0].operation, "remove");
+    assert!(loaded.to_json().contains("\"policy --force\""));
+
+    let legacy = tmp.path().join("legacy-force.json");
+    fs::write(
+        &legacy,
+        r#"{
+                "schema": 1,
+                "id": "1000-1",
+                "action": "install",
+                "root_dir": "/",
+                "started": 1000,
+                "finished": 1001,
+                "result": "ok",
+                "packages": [],
+                "error": null
+            }"#,
+    )
+    .expect("legacy");
+    assert!(Journal::load(&legacy)
+        .expect("legacy journal")
+        .forced
+        .is_empty());
+}

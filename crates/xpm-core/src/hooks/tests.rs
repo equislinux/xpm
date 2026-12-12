@@ -1,5 +1,6 @@
 use super::*;
 use crate::install_reason::InstallReason;
+use crate::kernel_policy::KernelPolicy;
 use tempfile::TempDir;
 
 fn test_context(op_type: OperationType) -> (TempDir, TempDir, HookContext) {
@@ -17,6 +18,7 @@ fn test_context(op_type: OperationType) -> (TempDir, TempDir, HookContext) {
         save_configs: true,
         shell_integration: false,
         scriptlet_mode: ScriptletMode::Auto,
+        kernel_policy: None,
         metadata: None,
         transaction_paths: None,
         parallel_extraction: false,
@@ -465,6 +467,7 @@ fn install_v1(root: &Path, db: &Path, version: &str, files: &[(&str, &[u8])], ba
         save_configs: true,
         shell_integration: false,
         scriptlet_mode: ScriptletMode::Auto,
+        kernel_policy: None,
         metadata: None,
         transaction_paths: None,
         parallel_extraction: false,
@@ -486,6 +489,7 @@ fn upgrade_context(root: &Path, db: &Path, pkg: PathBuf, from: &str, to: &str) -
         save_configs: true,
         shell_integration: false,
         scriptlet_mode: ScriptletMode::Auto,
+        kernel_policy: None,
         metadata: None,
         transaction_paths: None,
         parallel_extraction: false,
@@ -646,6 +650,7 @@ fn remove_keeps_modified_config_as_pacsave() {
         save_configs: true,
         shell_integration: false,
         scriptlet_mode: ScriptletMode::Auto,
+        kernel_policy: None,
         metadata: None,
         transaction_paths: None,
         parallel_extraction: false,
@@ -686,6 +691,7 @@ fn remove_nosave_deletes_modified_config() {
         save_configs: false,
         shell_integration: false,
         scriptlet_mode: ScriptletMode::Auto,
+        kernel_policy: None,
         metadata: None,
         transaction_paths: None,
         parallel_extraction: false,
@@ -725,6 +731,7 @@ fn remove_unmodified_config_deletes_it() {
         save_configs: true,
         shell_integration: false,
         scriptlet_mode: ScriptletMode::Auto,
+        kernel_policy: None,
         metadata: None,
         transaction_paths: None,
         parallel_extraction: false,
@@ -804,4 +811,66 @@ fn hardlink_replaces_an_existing_target() {
         target_meta.ino(),
         "target must be a hardlink"
     );
+}
+
+fn skip_scriptlet_policy() -> Arc<KernelPolicy> {
+    Arc::new(
+        KernelPolicy::parse(
+            r#"
+schema = 1
+name = "kavrion-kernel-policy"
+[kernel]
+provider = "kavrion-kernel"
+provider_provides = ["linux"]
+[profiles.kavrion]
+[profiles.arch-compat]
+[hooks]
+skip_scriptlets = ["test"]
+"#,
+        )
+        .expect("policy"),
+    )
+}
+
+#[test]
+fn policy_skips_scriptlet_in_auto_but_require_overrides() {
+    let (_root, db_tmp, mut ctx) = test_context(OperationType::Install);
+    ctx.pkg_file = None;
+    ctx.root_dir = PathBuf::from("/");
+    ctx.kernel_policy = Some(skip_scriptlet_policy());
+
+    let marker = std::env::temp_dir().join(format!(
+        "xpm-policy-scriptlet-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = fs::remove_file(&marker);
+
+    let pkg_dir = db_tmp.path().join(&ctx.pkg_name);
+    fs::create_dir_all(&pkg_dir).expect("create pkg dir");
+    fs::write(
+        pkg_dir.join("install"),
+        format!("post_install() {{ touch '{}'; }}\n", marker.display()),
+    )
+    .expect("write install script");
+
+    ctx.scriptlet_mode = ScriptletMode::Auto;
+    PostScriptletHook.run(&ctx).expect("policy skip");
+    assert!(
+        !marker.exists(),
+        "policy must prevent the scriptlet from running"
+    );
+
+    ctx.scriptlet_mode = ScriptletMode::Require;
+    PostScriptletHook
+        .run(&ctx)
+        .expect("require overrides policy skip");
+    assert!(
+        marker.exists(),
+        "--scriptlets require must run the scriptlet despite the policy"
+    );
+    let _ = fs::remove_file(marker);
 }
