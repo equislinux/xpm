@@ -25,6 +25,16 @@ It is designed as a native Rust replacement for `pacman` and `libalpm`:
 The project belongs to the `equislinux` organization. Packages are built by the companion builder
 tool `xpkg` (repo `equislinux/xpkg`); `xpm` consumes what `xpkg` produces.
 
+## What it does
+
+| Area | Function |
+|---|---|
+| Packages | `sync`, `install`, `upgrade`, `remove`, `build`, `bootstrap`; local `.xp` and Arch packages; SAT dependency resolution. |
+| Repositories | Arch `.db`/`.files` databases, multiple mirrors, conditional sync (ETag/304) and the native GitHub-hosted `.xp` endpoint. |
+| Verification | Detached OpenPGP signatures for packages and databases, per-repository `sig_level`, and a verification cache for unchanged artifacts. |
+| Compatibility | Pacman-style aliases, `query`/`check`/`file-db` commands, and `check --repair` for corrupted local manifests. |
+| Performance | Parallel downloads, signature checks, metadata parsing and extraction; cache reuse; opt-in parallel extraction of safe upgrades. |
+
 ## Where xpm sits
 
 Each component lives in its own GitHub repository under `equislinux`:

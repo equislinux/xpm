@@ -10,6 +10,23 @@ The policy itself is documented in [kernel-policy.md](kernel-policy.md).
 This page covers the operator commands, the module metadata format, the index
 and the versioned-`linux` diagnostics.
 
+## Opt-in activation
+
+Kavrion integration is not active by default: a generic xpm does not load the
+policy or alter `install`, `upgrade` or `remove`. Keeping the whole integration
+opt-in is an upstream requirement. It is enabled by the
+`kavrion-kernel-policy` package, by creating `/etc/kavrion/profile`, by
+defining `XPM_KERNEL_POLICY`/`XPM_KAVRION_PROFILE`, or by forcing it with
+`XPM_KAVRION=1`; `XPM_KAVRION=0` disables it even when the files exist. The
+full detection rules live in
+[kernel-policy.md](kernel-policy.md).
+
+With Kavrion disabled, the `xpm kavrion` commands remain available as
+diagnostics but are not used for transactions. `xpm kavrion status` reports
+`enabled: false` (plus `activation`) in `--json`, and
+`Kavrion mode: disabled (...)` in text. The policy it prints is the embedded
+floor shown as a reference, marked `built-in reference; not applied`.
+
 ## Commands
 
 | Command | Purpose |
@@ -32,10 +49,12 @@ xpm --root /tmp/root kavrion status
 xpm --root /tmp/root kavrion modules check
 ```
 
-The policy is read from `<root>/usr/share/kavrion/kernel-policy/policy.toml`
-with overlays from `<root>/etc/kavrion/kernel-policy.d`. `XPM_KERNEL_POLICY`,
+In Kavrion mode the policy is read from
+`<root>/usr/share/kavrion/kernel-policy/policy.toml` with overlays from
+`<root>/etc/kavrion/kernel-policy.d`. `XPM_KERNEL_POLICY`,
 `XPM_KERNEL_POLICY_DIR` and `XPM_KAVRION_PROFILE` keep precedence over the
-root-relative paths, as in the install path.
+root-relative paths, as in the install path. With the mode disabled these
+commands are diagnostics only and no transaction applies what they show.
 
 ## Status
 
@@ -47,8 +66,10 @@ xpm kavrion status --json
 `status` reports:
 
 - the active profile and the profile file;
+- whether Kavrion is enabled and why (`activation`);
 - the policy path, source (`file` or built-in safety floor), schema, number of
-  profiles and rules, or the validation error;
+  profiles and rules, or the validation error. In disabled mode the source is
+  the built-in reference floor;
 - the configured provider (`kavrion-kernel` by default), its installed
   version and the newest version available in the sync databases;
 - the number of installed module records, validation issues and whether the
@@ -108,7 +129,7 @@ the configured provider and lists:
 - `blocked_patterns`: glob patterns such as `linux-*` and `linux[0-9]*`.
 
 The list reflects the active profile. It is diagnostic only; install,
-upgrade and remove keep enforcing the policy as before.
+upgrade and remove enforce the policy only when Kavrion mode is enabled.
 
 ## Modules
 

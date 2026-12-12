@@ -147,6 +147,7 @@ fn build_db(packages: &[Package<'_>]) -> Vec<u8> {
 
 struct Fixture {
     _tmp: tempfile::TempDir,
+    root: PathBuf,
     config: PathBuf,
     policy: PathBuf,
     policy_dir: PathBuf,
@@ -192,6 +193,7 @@ impl Fixture {
 
         Self {
             _tmp: tmp,
+            root,
             config,
             policy,
             policy_dir,
@@ -201,20 +203,50 @@ impl Fixture {
         }
     }
 
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_xpm"))
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xpm"));
+        command
             .arg("-c")
             .arg(&self.config)
             .arg("--no-confirm")
             .args(args)
             .env("HOME", &self.home)
+            .env("XPM_HOOKS_DIR", &self.hooks)
+            .env("XPM_ALPM_HOOKS_DIRS", &self.alpm_hooks);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args)
             .env("XPM_KERNEL_POLICY", &self.policy)
             .env("XPM_KERNEL_POLICY_DIR", &self.policy_dir)
             .env("XPM_KAVRION_PROFILE", "kavrion")
-            .env("XPM_HOOKS_DIR", &self.hooks)
-            .env("XPM_ALPM_HOOKS_DIRS", &self.alpm_hooks)
             .output()
             .expect("run xpm")
+    }
+
+    /// Generic upstream environment: no Kavrion env vars and no root files.
+    fn run_generic(&self, args: &[&str]) -> Output {
+        self.command(args)
+            .env_remove("XPM_KERNEL_POLICY")
+            .env_remove("XPM_KERNEL_POLICY_DIR")
+            .env_remove("XPM_KAVRION_PROFILE")
+            .env_remove("XPM_KAVRION")
+            .output()
+            .expect("run xpm")
+    }
+
+    fn run_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        let mut command = self.command(args);
+        command
+            .env_remove("XPM_KERNEL_POLICY")
+            .env_remove("XPM_KERNEL_POLICY_DIR")
+            .env_remove("XPM_KAVRION_PROFILE")
+            .env_remove("XPM_KAVRION");
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().expect("run xpm")
     }
 }
 
@@ -380,5 +412,100 @@ fn unsupported_schema_fails_closed() {
     assert!(
         err.contains("unsupported policy schema 2"),
         "error must name the schema: {err}"
+    );
+}
+
+#[test]
+fn disabled_mode_keeps_generic_install_behavior() {
+    let fixture = Fixture::new(POLICY, &packages());
+
+    // No Kavrion env vars and no root profile/policy: `linux` is a normal
+    // package and no policy message is printed.
+    let generic = fixture.run_generic(&["install", "--print", "linux"]);
+    let out = stdout(&generic);
+    assert!(
+        generic.status.success(),
+        "linux must resolve without Kavrion: {}",
+        stderr(&generic)
+    );
+    assert!(
+        out.lines().any(|line| line == "linux 7.3.8-1"),
+        "generic mode must keep linux: {out}"
+    );
+    assert!(!out.contains("Kernel policy"), "{out}");
+    assert!(!stderr(&generic).contains("blocked by policy"));
+
+    // XPM_KAVRION=0 wins even when an explicit policy is configured.
+    let policy = fixture.policy.to_str().expect("policy path");
+    let policy_dir = fixture.policy_dir.to_str().expect("policy dir");
+    let forced_off = fixture.run_with(
+        &["install", "--print", "linux", "--force"],
+        &[
+            ("XPM_KERNEL_POLICY", policy),
+            ("XPM_KERNEL_POLICY_DIR", policy_dir),
+            ("XPM_KAVRION_PROFILE", "kavrion"),
+            ("XPM_KAVRION", "0"),
+        ],
+    );
+    let out = stdout(&forced_off);
+    assert!(
+        forced_off.status.success(),
+        "forced-off must behave generically: {}",
+        stderr(&forced_off)
+    );
+    assert!(out.lines().any(|line| line == "linux 7.3.8-1"), "{out}");
+    assert!(!out.contains("Kernel policy"), "{out}");
+    assert!(!out.contains("overridden by --force"), "{out}");
+}
+
+#[test]
+fn forced_mode_applies_the_builtin_floor_without_policy_files() {
+    let fixture = Fixture::new(POLICY, &packages());
+
+    let blocked = fixture.run_with(&["install", "--print", "linux"], &[("XPM_KAVRION", "1")]);
+    assert!(
+        !blocked.status.success(),
+        "XPM_KAVRION=1 must apply the built-in floor"
+    );
+    let err = stderr(&blocked);
+    assert!(err.contains("blocked by policy"), "{err}");
+    assert!(err.contains("kavrion-kernel"), "{err}");
+
+    let forced = fixture.run_with(
+        &["install", "--print", "linux", "--force"],
+        &[("XPM_KAVRION", "1")],
+    );
+    assert!(
+        forced.status.success(),
+        "--force must override the built-in floor: {}",
+        stderr(&forced)
+    );
+    let out = stdout(&forced);
+    assert!(out.lines().any(|line| line == "linux 7.3.8-1"), "{out}");
+    assert!(out.contains("overridden by --force"), "{out}");
+}
+
+#[test]
+fn root_profile_file_enables_kavrion_for_that_root() {
+    let fixture = Fixture::new(POLICY, &packages());
+    let profile_dir = fixture.root.join("etc/kavrion");
+    fs::create_dir_all(&profile_dir).expect("profile dir");
+    fs::write(profile_dir.join("profile"), "kavrion\n").expect("profile");
+
+    let blocked = fixture.run_generic(&["install", "--print", "linux"]);
+    assert!(
+        !blocked.status.success(),
+        "root profile must enable the built-in floor: {}",
+        stderr(&blocked)
+    );
+    assert!(stderr(&blocked).contains("blocked by policy"));
+
+    // The host `/etc/kavrion/profile`, if any, is irrelevant for this root.
+    let other = Fixture::new(POLICY, &packages());
+    let generic = other.run_generic(&["install", "--print", "linux"]);
+    assert!(
+        generic.status.success(),
+        "a different root without a profile must stay generic: {}",
+        stderr(&generic)
     );
 }

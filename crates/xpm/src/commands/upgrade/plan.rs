@@ -25,8 +25,12 @@ pub(super) fn build(
         return Ok(None);
     }
 
-    let policy = load_kernel_policy()?;
-    let profile = policy.active_profile().context("kernel policy profile")?;
+    let policy = active_kernel_policy(config)?;
+    let candidate_allowed = |name: &str| {
+        policy
+            .as_ref()
+            .is_none_or(|policy| policy.candidate_allowed(name, args.force))
+    };
 
     let remote_latest = read_latest_remote_entries(config, &sync_dir)?;
 
@@ -42,7 +46,7 @@ pub(super) fn build(
     let replacement_candidates: Vec<xpm_core::replace::ReplacementCandidate> = all_sync_entries
         .iter()
         .filter_map(|(repo, entry)| {
-            if !policy.candidate_allowed(&profile, &entry.name, args.force) {
+            if !candidate_allowed(&entry.name) {
                 return None;
             }
             let rank = *repo_ranks.get(&repo.name)?;
@@ -170,28 +174,30 @@ pub(super) fn build(
     planned_names.extend(replacement_new.keys().cloned());
 
     let mut policy_warnings = Vec::new();
-    let mut requested_upgrades: Vec<String> = planned_names.iter().cloned().collect();
-    requested_upgrades.sort();
-    policy_warnings.extend(policy.check_requirements(&profile, &requested_upgrades, args.force)?);
+    if let Some(policy) = &policy {
+        let mut requested_upgrades: Vec<String> = planned_names.iter().cloned().collect();
+        requested_upgrades.sort();
+        policy_warnings.extend(policy.check_requirements(&requested_upgrades, args.force)?);
 
-    let mut replaced_packages: Vec<String> = replacement_new
-        .values()
-        .map(|replacement| replacement.old_name.clone())
-        .collect();
-    replaced_packages.sort();
-    replaced_packages.dedup();
-    policy_warnings.extend(policy.check_removals(&profile, &replaced_packages, args.force)?);
+        let mut replaced_packages: Vec<String> = replacement_new
+            .values()
+            .map(|replacement| replacement.old_name.clone())
+            .collect();
+        replaced_packages.sort();
+        replaced_packages.dedup();
+        policy_warnings.extend(policy.check_removals(&replaced_packages, args.force)?);
 
-    println!(":: Kernel policy: profile {profile}");
-    for warning in &policy_warnings {
-        println!(":: policy: {warning}");
+        println!(":: Kernel policy: profile {}", policy.profile);
+        for warning in &policy_warnings {
+            println!(":: policy: {warning}");
+        }
     }
 
     let mut candidates = Vec::new();
     // Walk the databases in repository priority order so provider ranking is
     // deterministic (HashMap iteration is not).
     for (repo, entry) in &all_sync_entries {
-        if !policy.candidate_allowed(&profile, &entry.name, args.force) {
+        if !candidate_allowed(&entry.name) {
             continue;
         }
         let is_latest =
@@ -308,25 +314,27 @@ pub(super) fn build(
         });
     }
 
-    let local_db_dir = config.options.db_path.join("local");
-    let mut policy_plan: Vec<(PackageCandidate, bool, bool)> = plan
-        .iter()
-        .map(|item| {
-            (
-                resolver_candidate(&item.repo.name, &item.entry),
-                false,
-                false,
-            )
-        })
-        .collect();
-    for candidate in load_installed_candidates(&local_db_dir)
-        .context("failed to load installed candidates for the kernel policy check")?
-    {
-        policy_plan.push((candidate, false, true));
-    }
-    for warning in policy.check_plan_with_assumed(&profile, &policy_plan, &assumed, args.force)? {
-        if !policy_warnings.contains(&warning) {
-            println!(":: policy: {warning}");
+    if let Some(policy) = &policy {
+        let local_db_dir = config.options.db_path.join("local");
+        let mut policy_plan: Vec<(PackageCandidate, bool, bool)> = plan
+            .iter()
+            .map(|item| {
+                (
+                    resolver_candidate(&item.repo.name, &item.entry),
+                    false,
+                    false,
+                )
+            })
+            .collect();
+        for candidate in load_installed_candidates(&local_db_dir)
+            .context("failed to load installed candidates for the kernel policy check")?
+        {
+            policy_plan.push((candidate, false, true));
+        }
+        for warning in policy.check_plan_with_assumed(&policy_plan, &assumed, args.force)? {
+            if !policy_warnings.contains(&warning) {
+                println!(":: policy: {warning}");
+            }
         }
     }
 

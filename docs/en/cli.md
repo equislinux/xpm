@@ -707,6 +707,14 @@ the installed KMA modules. Every command honours the global `--root` and
 configuration paths. `profile` and `modules index` are the only mutating
 operations.
 
+Kavrion integration is opt-in: a generic xpm does not load the policy, filter
+candidates, block `linux`, skip scriptlets/hooks or run Kavrion actions. The
+mode is enabled by `XPM_KAVRION=1`, by defining
+`XPM_KERNEL_POLICY`/`XPM_KAVRION_PROFILE`, by `<root>/etc/kavrion/profile`, or
+by the `<root>/usr/share/kavrion/kernel-policy/policy.toml` file;
+`XPM_KAVRION=0` disables it explicitly. The commands below remain available for
+diagnostics when it is disabled, and `status` reports `enabled`/`activation`.
+
 ```bash
 xpm kavrion status [--json]
 xpm kavrion profile [NAME] [--dry-run] [--json]
@@ -717,7 +725,7 @@ xpm kavrion providers [--json]
 
 | Subcommand | Description |
 |------------|-------------|
-| `status` | Active profile, policy path/state, provider, module count and protected packages |
+| `status` | `enabled`/`activation`, active profile, policy path/state, provider, module count and protected packages |
 | `profile` | Query, dry-run or atomically change `<root>/etc/kavrion/profile`; validates the name against the policy |
 | `policy` | `show` (default), `check` (exit 1 on invalid policy) or `rules` |
 | `modules` | `list` (default), `index` (atomic, idempotent `modules.dep`) or `check` (metadata, kernel and ABI) |
@@ -847,6 +855,10 @@ rendering.
 
 | Variable | Description |
 |----------|-------------|
+| `XPM_KAVRION` | `1` forces Kavrion mode, `0` disables it; unset uses root/profile detection |
+| `XPM_KERNEL_POLICY` | Explicit policy file; defining it enables Kavrion mode |
+| `XPM_KERNEL_POLICY_DIR` | Overlay directory for the active policy (default `<root>/etc/kavrion/kernel-policy.d`) |
+| `XPM_KAVRION_PROFILE` | Active profile override; defining it enables Kavrion mode |
 | `XPM_HOOKS_DIR` | Override the transaction-hook root (default `/usr/lib/xpm/hooks`) |
 | `XPM_ALPM_HOOKS_DIRS` | Colon-separated ALPM `.hook` directories (default `/usr/share/libalpm/hooks:/etc/pacman.d/hooks`) |
 | `XPM_PACMAN_SHIM` | Set to `0` to disable the temporary pacman query shim used by ALPM hooks |

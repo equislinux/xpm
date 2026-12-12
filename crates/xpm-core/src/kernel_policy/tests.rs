@@ -268,7 +268,9 @@ fn hook_policy_and_actions() {
         .action_for("kavrion-module-virtio-net", "install")
         .expect("module action");
     assert_eq!(module_action.action, "module-index");
-    assert!(policy.action_for("kavrion-module-virtio-net", "remove").is_some());
+    assert!(policy
+        .action_for("kavrion-module-virtio-net", "remove")
+        .is_some());
     assert!(policy.action_for("kavrion-kernel", "install").is_some());
 }
 

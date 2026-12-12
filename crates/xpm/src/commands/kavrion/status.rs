@@ -3,12 +3,12 @@
 use std::fs;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::json;
 
 use super::print_json;
 use xpm_core::kavrion_modules;
-use xpm_core::kernel_policy::KernelPolicy;
+use xpm_core::kernel_policy::{KavrionDetection, KernelPolicy, LoadedPolicy};
 use xpm_core::local_db;
 use xpm_core::repo_db::parse_sync_db_cached;
 use xpm_core::resolver::Version;
@@ -16,7 +16,20 @@ use xpm_core::XpmConfig;
 
 pub(super) fn run(config: &XpmConfig, json: bool) -> Result<()> {
     let root = &config.options.root_dir;
-    let loaded = KernelPolicy::load_with_root(root);
+    let detection = KavrionDetection::detect(root).context("failed to detect Kavrion mode")?;
+    let enabled = detection.enabled();
+    let loaded = if enabled {
+        KernelPolicy::load_with_root(root)
+    } else {
+        // Disabled mode is diagnostic only: show the embedded floor as a
+        // reference, never as something a transaction would apply.
+        Ok(LoadedPolicy {
+            policy: KernelPolicy::builtin(),
+            path: KernelPolicy::default_path(root),
+            override_dir: KernelPolicy::override_dir(root),
+            builtin: true,
+        })
+    };
 
     let policy_path = loaded
         .as_ref()
@@ -71,6 +84,7 @@ pub(super) fn run(config: &XpmConfig, json: bool) -> Result<()> {
         Ok(loaded) => json!({
             "path": policy_path,
             "source": policy_source,
+            "applied": enabled,
             "valid": true,
             "error": null,
             "schema": loaded.policy.schema,
@@ -83,6 +97,7 @@ pub(super) fn run(config: &XpmConfig, json: bool) -> Result<()> {
         Err(error) => json!({
             "path": policy_path,
             "source": policy_source,
+            "applied": enabled,
             "valid": false,
             "error": format!("{error:#}"),
             "schema": null,
@@ -97,6 +112,8 @@ pub(super) fn run(config: &XpmConfig, json: bool) -> Result<()> {
     if json {
         print_json(&json!({
             "root": root,
+            "enabled": enabled,
+            "activation": detection.activation.as_str(),
             "profile": profile,
             "profile_path": KernelPolicy::profile_path(root),
             "profile_error": profile_error,
@@ -124,12 +141,24 @@ pub(super) fn run(config: &XpmConfig, json: bool) -> Result<()> {
     }
 
     println!("Root: {}", root.display());
+    println!(
+        "Kavrion mode: {} ({})",
+        if enabled { "enabled" } else { "disabled" },
+        detection.activation.as_str()
+    );
     match (&profile, &profile_error) {
         (Some(profile), _) => println!("Active profile: {profile}"),
         (None, Some(error)) => println!("Active profile: invalid ({error})"),
         (None, None) => println!("Active profile: unknown"),
     }
-    println!("Policy: {} ({policy_source})", policy_path.display());
+    if enabled {
+        println!("Policy: {} ({policy_source})", policy_path.display());
+    } else {
+        println!(
+            "Policy: {} (built-in reference; not applied)",
+            policy_path.display()
+        );
+    }
     match &loaded {
         Ok(loaded) => println!(
             "  schema {}, {} profile(s), {} rule(s)",

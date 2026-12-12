@@ -44,7 +44,7 @@ use xpm_core::generations;
 use xpm_core::groups;
 use xpm_core::install_reason::{mark_packages, retain_by_reason, InstallReason};
 use xpm_core::journal::{Journal, JournalAction, JournalForce, JournalPackage};
-use xpm_core::kernel_policy::KernelPolicy;
+use xpm_core::kernel_policy::{ActiveKernelPolicy, KernelPolicy};
 use xpm_core::local_db;
 use xpm_core::orphans::{find_orphans, InstalledPackage};
 use xpm_core::package::{read_metadata, PackageMeta, PackageMetadata};
@@ -92,11 +92,13 @@ use transaction::{
 };
 use upgrade::cmd_upgrade;
 
-/// Loads and validates the Kavrion kernel policy for a transaction.
-pub(super) fn load_kernel_policy() -> Result<Arc<KernelPolicy>> {
-    Ok(Arc::new(
-        KernelPolicy::load_system().context("kernel policy")?,
-    ))
+/// Loads the Kavrion policy for `config` only when Kavrion mode is enabled.
+///
+/// `None` means the generic upstream path: no policy is loaded, candidates are
+/// not filtered, scriptlets and ALPM hooks are not skipped and no Kavrion
+/// transaction actions run.
+pub(super) fn active_kernel_policy(config: &XpmConfig) -> Result<Option<ActiveKernelPolicy>> {
+    ActiveKernelPolicy::load(&config.options.root_dir).context("kernel policy")
 }
 
 /// Routes the parsed CLI command to its implementation.

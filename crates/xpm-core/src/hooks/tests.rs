@@ -874,3 +874,39 @@ fn policy_skips_scriptlet_in_auto_but_require_overrides() {
     );
     let _ = fs::remove_file(marker);
 }
+
+#[test]
+fn no_policy_runs_scriptlet_in_auto_mode() {
+    let (_root, db_tmp, mut ctx) = test_context(OperationType::Install);
+    ctx.pkg_file = None;
+    ctx.root_dir = PathBuf::from("/");
+    ctx.kernel_policy = None;
+
+    let marker = std::env::temp_dir().join(format!(
+        "xpm-generic-scriptlet-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = fs::remove_file(&marker);
+
+    let pkg_dir = db_tmp.path().join(&ctx.pkg_name);
+    fs::create_dir_all(&pkg_dir).expect("create pkg dir");
+    fs::write(
+        pkg_dir.join("install"),
+        format!("post_install() {{ touch '{}'; }}\n", marker.display()),
+    )
+    .expect("write install script");
+
+    ctx.scriptlet_mode = ScriptletMode::Auto;
+    PostScriptletHook
+        .run(&ctx)
+        .expect("without a policy the scriptlet must run");
+    assert!(
+        marker.exists(),
+        "a missing policy must not skip the scriptlet"
+    );
+    let _ = fs::remove_file(marker);
+}

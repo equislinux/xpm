@@ -1,7 +1,6 @@
 //! Install planning: local files, dependency resolution and --print.
 
 use super::*;
-use xpm_core::kernel_policy::KernelPolicy;
 
 pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Option<InstallPlan>> {
     if args.as_deps && args.as_explicit {
@@ -37,26 +36,33 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
         }
     }
 
-    let policy = KernelPolicy::load_system().context("kernel policy")?;
-    let profile = policy.active_profile().context("kernel policy profile")?;
+    let policy = active_kernel_policy(config)?;
     let assumed = assume_installed_candidates(&args.assume_installed)
         .context("invalid --assume-installed")?;
-    let explicit_specs: Vec<String> = package_names.iter().map(|name| (*name).clone()).collect();
-    let mut policy_warnings =
-        policy.check_requirements_with_assumed(&profile, &explicit_specs, &assumed, args.force)?;
-    let local_names_vec: Vec<String> = local_names.iter().cloned().collect();
-    policy_warnings.extend(policy.check_requirements_with_assumed(
-        &profile,
-        &local_names_vec,
-        &assumed,
-        args.force,
-    )?);
+    let mut policy_warnings = Vec::new();
+    if let Some(policy) = &policy {
+        let explicit_specs: Vec<String> =
+            package_names.iter().map(|name| (*name).clone()).collect();
+        policy_warnings.extend(policy.check_requirements_with_assumed(
+            &explicit_specs,
+            &assumed,
+            args.force,
+        )?);
+        let local_names_vec: Vec<String> = local_names.iter().cloned().collect();
+        policy_warnings.extend(policy.check_requirements_with_assumed(
+            &local_names_vec,
+            &assumed,
+            args.force,
+        )?);
+    }
 
     println!(
         ":: Resolving dependencies for: {}",
         args.packages.join(", ")
     );
-    println!(":: Kernel policy: profile {profile}");
+    if let Some(policy) = &policy {
+        println!(":: Kernel policy: profile {}", policy.profile);
+    }
     for warning in &policy_warnings {
         println!(":: policy: {warning}");
     }
@@ -86,7 +92,10 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
                 format!("failed to parse sync db {}", display_rel_or_abs(&db_path))
             })?;
             for entry in db.entries {
-                if !policy.candidate_allowed(&profile, &entry.name, args.force) {
+                if policy
+                    .as_ref()
+                    .is_some_and(|policy| !policy.candidate_allowed(&entry.name, args.force))
+                {
                     continue;
                 }
                 candidates.push(resolver_candidate(&repo.name, &entry));
@@ -161,14 +170,16 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
         }
         direct_packages.sort();
         direct_packages.dedup();
-        for warning in policy.check_direct_versioned_linux_dependencies(
-            &direct_packages,
-            &assumed,
-            args.force,
-        )? {
-            if !policy_warnings.contains(&warning) {
-                println!(":: policy: {warning}");
-                policy_warnings.push(warning);
+        if let Some(policy) = &policy {
+            for warning in policy.check_direct_versioned_linux_dependencies(
+                &direct_packages,
+                &assumed,
+                args.force,
+            )? {
+                if !policy_warnings.contains(&warning) {
+                    println!(":: policy: {warning}");
+                    policy_warnings.push(warning);
+                }
             }
         }
 
@@ -186,9 +197,11 @@ pub(super) fn build(config: &XpmConfig, args: &cli::InstallArgs) -> Result<Optio
                 )
             })?;
 
-        for warning in policy.check_plan_with_assumed(&profile, &plan, &assumed, args.force)? {
-            if !policy_warnings.contains(&warning) {
-                println!(":: policy: {warning}");
+        if let Some(policy) = &policy {
+            for warning in policy.check_plan_with_assumed(&plan, &assumed, args.force)? {
+                if !policy_warnings.contains(&warning) {
+                    println!(":: policy: {warning}");
+                }
             }
         }
 

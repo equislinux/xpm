@@ -28,6 +28,16 @@ El proyecto pertenece a la organización `equislinux`. Los paquetes los
 construye la herramienta compañera `xpkg` (repo `equislinux/xpkg`); `xpm`
 consume lo que `xpkg` produce.
 
+## Qué hace
+
+| Área | Función |
+|---|---|
+| Paquetes | `sync`, `install`, `upgrade`, `remove`, `build`, `bootstrap`; paquetes `.xp` locales y de Arch; resolución de dependencias SAT. |
+| Repositorios | Bases `.db`/`.files` de Arch, múltiples mirrors, sync condicional (ETag/304) y el endpoint nativo `.xp` alojado en GitHub. |
+| Verificación | Firmas detached OpenPGP para paquetes y bases, `sig_level` por repositorio y caché de verificación para artefactos sin cambios. |
+| Compatibilidad | Alias estilo pacman, comandos `query`/`check`/`file-db` y `check --repair` para manifiestos locales corruptos. |
+| Rendimiento | Descargas, comprobaciones de firma, parsing de metadata y extracción en paralelo; reutilización de caché; extracción paralela opt-in de upgrades seguros. |
+
 ## Dónde se sitúa xpm
 
 Cada componente vive en su propio repositorio de GitHub bajo `equislinux`:

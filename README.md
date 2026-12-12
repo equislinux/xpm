@@ -6,142 +6,52 @@
     <img alt="Tests" src="https://img.shields.io/badge/tests-local%20suite-2ea44f">
 </p>
 
-
 <p align="center">Native package manager for the X distribution, written in Rust.</p>
 
-<h2 align="center" id="documentation">Documentation</h2>
+`xpm` manages Arch-style `.pkg.tar.zst` packages and ALPM repository databases,
+and the native `.xp` format produced by [`xpkg`](https://github.com/equislinux/xpkg).
+It resolves dependencies with `resolvo`, verifies detached OpenPGP signatures
+through the system `gpg` keyring, and keeps its own local package database.
 
-<p>Start with the <a href="docs/README.md">documentation index</a>.</p>
+## Documentation
 
-<ul>
-    <li><strong>Core</strong>
-        <ul>
-            <li><a href="docs/en/cli.md">CLI reference</a> / <a href="docs/es/cli.md">Referencia CLI</a> — commands, flags, environment variables and exit codes</li>
-            <li><a href="docs/en/usage.md">Usage (English)</a> / <a href="docs/es/usage.md">Uso (Español)</a></li>
-            <li><a href="docs/en/architecture.md">Architecture (English)</a> / <a href="docs/es/architecture.md">Arquitectura (Español)</a></li>
-            <li><a href="docs/en/overview-and-status.md">Overview and status</a> / <a href="docs/es/overview-and-status.md">Resumen y estado</a></li>
-            <li><a href="docs/en/module-map.md">Module map</a> / <a href="docs/es/module-map.md">Mapa de módulos</a></li>
-            <li><a href="docs/en/kavrion-integration.md">Kavrion integration</a> / <a href="docs/es/kavrion-integration.md">Integración con Kavrion</a> — <code>xpm kavrion</code>, modules and versioned <code>linux</code> diagnostics</li>
-        </ul>
-    </li>
-    <li><strong>Operations</strong>
-        <ul>
-            <li><a href="docs/en/install-and-upgrade.md">Install and upgrade</a> / <a href="docs/es/install-and-upgrade.md">ES</a></li>
-            <li><a href="docs/en/signing.md">Signed repositories and keyring</a> / <a href="docs/es/signing.md">ES</a></li>
-            <li><a href="docs/en/fetch-targets.md">Fetch targets and mirrors</a> / <a href="docs/es/fetch-targets.md">ES</a></li>
-            <li><a href="docs/en/generations.md">Generations and snapshots</a> / <a href="docs/es/generations.md">ES</a></li>
-            <li><a href="docs/en/resolver.md">Dependency resolver</a> / <a href="docs/es/resolver.md">ES</a></li>
-            <li><a href="docs/en/integration.md">Integration with xpkg and x-repo</a> / <a href="docs/es/integration.md">ES</a></li>
-            <li><a href="docs/en/independence.md">Independence from pacman</a> / <a href="docs/es/independence.md">ES</a></li>
-            <li><a href="docs/en/xfetch-full-flow.md">End-to-end fetch example</a> / <a href="docs/es/xfetch-full-flow.md">ES</a></li>
-        </ul>
-    </li>
-    <li><strong>Project</strong>
-        <ul>
-            <li><a href="CONTRIBUTING.md">Contributing</a></li>
-            <li><a href="SECURITY.md">Security policy</a></li>
-            <li><a href="SUPPORT.md">Support</a></li>
-            <li><a href="CODE_OF_CONDUCT.md">Code of conduct</a></li>
-            <li><a href="ROADMAP.md">Roadmap</a></li>
-            <li><a href="https://github.com/equislinux/wiki">Wiki</a></li>
-        </ul>
-    </li>
-</ul>
+Start with the [documentation index](docs/README.md) or the [quick start](docs/en/quick-start.md) / [inicio rápido](docs/es/quick-start.md).
 
-<h2 align="center" id="overview">Overview</h2>
+| Document | Contents |
+|---|---|
+| [Quick start](docs/en/quick-start.md) / [Inicio rápido](docs/es/quick-start.md) | Install script, build from source, first commands and configuration. |
+| [CLI reference](docs/en/cli.md) / [Referencia CLI](docs/es/cli.md) | Commands, flags, environment variables and exit codes. |
+| [Usage](docs/en/usage.md) / [Uso](docs/es/usage.md) | Practical command guide and configuration examples. |
+| [Architecture](docs/en/architecture.md) / [Arquitectura](docs/es/architecture.md) | Internal design, modules, transactions and data layout. |
+| [Overview and status](docs/en/overview-and-status.md) / [Resumen y estado](docs/es/overview-and-status.md) | Project scope, capabilities, current status and known issues. |
+| [Module map](docs/en/module-map.md) / [Mapa de módulos](docs/es/module-map.md) | Source tree index and "where do I find…?". |
+| [Kavrion integration](docs/en/kavrion-integration.md) / [Integración con Kavrion](docs/es/kavrion-integration.md) | Opt-in `xpm kavrion`, modules and versioned `linux` diagnostics. |
+| [Kavrion kernel policy](docs/en/kernel-policy.md) / [Política de kernels Kavrion](docs/es/kernel-policy.md) | Opt-in policy data, `--force` and the active profile. |
+| [Future integration](docs/en/future-integration.md) / [Integración futura](docs/es/future-integration.md) | Pending work before xpm becomes the main install path. |
+| [Install and upgrade](docs/en/install-and-upgrade.md) / [Instalar y actualizar](docs/es/install-and-upgrade.md) | Standard install and upgrade workflow. |
+| [Signing and keyring](docs/en/signing.md) / [Firmas y keyring](docs/es/signing.md) | Signed repositories, enforcement levels and signature troubleshooting. |
+| [Fetch targets](docs/en/fetch-targets.md) / [Destinos de fetch](docs/es/fetch-targets.md) | Repository layout, mirror URLs and network behavior. |
+| [Generations](docs/en/generations.md) / [Generaciones](docs/es/generations.md) | Generations, snapshots and boot integration. |
+| [Resolver](docs/en/resolver.md) / [Resolver](docs/es/resolver.md) | Dependency resolver and provider model. |
+| [Integration](docs/en/integration.md) / [Integración](docs/es/integration.md) | Relationship with xpkg, x-repo and the X distro. |
+| [Independence](docs/en/independence.md) / [Independencia](docs/es/independence.md) | Independence from pacman and libalpm. |
+| [End-to-end fetch example](docs/en/xfetch-full-flow.md) / [Ejemplo de fetch completo](docs/es/xfetch-full-flow.md) | Full install flow example. |
 
-<p><code>xpm</code> manages Arch-style <code>.pkg.tar.zst</code> packages and
-ALPM repository databases, and the native <code>.xp</code> format produced by
-<a href="https://github.com/equislinux/xpkg"><code>xpkg</code></a>. It resolves
-dependencies with <code>resolvo</code>, verifies detached OpenPGP signatures
-through the system <code>gpg</code> keyring, and keeps its own local package
-database.</p>
+Kavrion integration is opt-in. A generic xpm does not load the kernel policy,
+filter candidates, block `linux` or run Kavrion transaction actions. It is
+enabled by installing the `kavrion-kernel-policy` package, creating
+`/etc/kavrion/profile`, defining `XPM_KERNEL_POLICY`/`XPM_KAVRION_PROFILE`, or
+forcing `XPM_KAVRION=1`; `XPM_KAVRION=0` disables it explicitly. Keeping the
+integration opt-in is a requirement for upstream xpm.
 
-<h2 align="center" id="what-it-does">What it does</h2>
+Project documents: [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md),
+[Support](SUPPORT.md), [Code of conduct](CODE_OF_CONDUCT.md),
+[Roadmap](ROADMAP.md), [Wiki](https://github.com/equislinux/wiki).
 
-<table>
-    <thead>
-        <tr>
-            <th>Area</th>
-            <th>Function</th>
-        </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td>Packages</td>
-            <td><code>sync</code>, <code>install</code>, <code>upgrade</code>, <code>remove</code>, <code>build</code>, <code>bootstrap</code>; local <code>.xp</code> and Arch packages; SAT dependency resolution.</td>
-        </tr>
-        <tr>
-            <td>Repositories</td>
-            <td>Arch <code>.db</code>/<code>.files</code> databases, multiple mirrors, conditional sync (ETag/304) and the native GitHub-hosted <code>.xp</code> endpoint.</td>
-        </tr>
-        <tr>
-            <td>Verification</td>
-            <td>Detached OpenPGP signatures for packages and databases, per-repository <code>sig_level</code>, and a verification cache for unchanged artifacts.</td>
-        </tr>
-        <tr>
-            <td>Compatibility</td>
-            <td>Pacman-style aliases, <code>query</code>/<code>check</code>/<code>file-db</code> commands, and <code>check --repair</code> for corrupted local manifests.</td>
-        </tr>
-        <tr>
-            <td>Performance</td>
-            <td>Parallel downloads, signature checks, metadata parsing and extraction; cache reuse; opt-in parallel extraction of safe upgrades.</td>
-        </tr>
-    </tbody>
-</table>
+## Status
 
-<h2 align="center" id="quick-install">Quick install</h2>
+Current version: `0.1.1`. Development roadmap: [ROADMAP.md](ROADMAP.md).
 
-<p>Install the latest published build:</p>
+## License and contributors
 
-<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/equislinux/xpm/main/install.sh | bash
-</code></pre>
-
-<p><code>INSTALL_PREFIX</code> and <code>XPM_PKG_URL</code> override the install
-prefix and package URL; see <a href="install.sh"><code>install.sh</code></a>.</p>
-
-<p>Build from source:</p>
-
-<pre><code class="language-bash">git clone https://github.com/equislinux/xpm.git
-cd xpm
-cargo build --release
-sudo install -Dm755 target/release/xpm /usr/local/bin/xpm
-</code></pre>
-
-<h2 align="center" id="quick-start">Quick start</h2>
-
-<pre><code class="language-bash">sudo xpm sync                 # refresh repository metadata
-sudo xpm install &lt;package&gt;    # install a package and its dependencies
-sudo xpm upgrade              # upgrade the system
-sudo xpm check --repair       # rebuild a corrupted local files manifest
-</code></pre>
-
-<p><code>xpm check --repair</code> rebuilds the <code>files</code> manifest from
-the stored <code>.MTREE</code> without touching installed files. Use
-<code>xpm --help</code> for all commands and <code>xpm &lt;command&gt; --help</code>
-for flags.</p>
-
-<h2 align="center" id="configuration">Configuration</h2>
-
-<p>Configuration lives in <code>/etc/xpm.conf</code> (TOML). The full example is
-<a href="etc/xpm.conf.example"><code>etc/xpm.conf.example</code></a>; command and
-configuration details are in the <a href="docs/en/cli.md">CLI reference</a> and
-<a href="docs/en/usage.md">usage guide</a>.</p>
-
-<h2 align="center" id="security">Security</h2>
-
-<p>Packages and databases support detached OpenPGP signatures through the system
-<code>gpg</code> keyring. <code>sig_level</code> and <code>database_sig_level</code>
-control <code>required</code>/<code>optional</code>/<code>never</code>
-enforcement. Keyring setup and troubleshooting:
-<a href="docs/en/signing.md"><code>docs/en/signing.md</code></a>.</p>
-
-<h2 align="center" id="status">Status</h2>
-
-<p>Current version: <code>0.1.1</code>. Development roadmap:
-<a href="ROADMAP.md">ROADMAP.md</a>.</p>
-
-<h2 align="center" id="license">License and contributors</h2>
-
-<p>GPL-3.0-or-later. See <a href="LICENSE">LICENSE</a>. Contributors are
-acknowledged in <a href="ACKNOWLEDGMENTS.md">ACKNOWLEDGMENTS.md</a>.</p>
+GPL-3.0-or-later. See [LICENSE](LICENSE). Contributors are acknowledged in [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).

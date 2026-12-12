@@ -41,6 +41,25 @@ All notable changes to this project are documented in this file.
 - Docs: `docs/en/kavrion-integration.md`, `docs/es/kavrion-integration.md`,
   CLI/README links and updated `kernel-policy.md` in both languages.
 
+### Changed
+
+- Kavrion integration is now strictly opt-in so generic xpm keeps upstream
+  behavior. `KernelPolicy::load_system()` is gone; `ActiveKernelPolicy::load`
+  detects `XPM_KAVRION=1|0`, then `XPM_KERNEL_POLICY`/`XPM_KAVRION_PROFILE`,
+  then `<root>/etc/kavrion/profile`, then
+  `<root>/usr/share/kavrion/kernel-policy/policy.toml`, always under
+  `config.options.root_dir`. With Kavrion disabled, `install`, `upgrade` and
+  `remove` do not load the policy, filter candidates, block `linux`, skip
+  scriptlets/ALPM hooks, run policy actions or journal `policy --force`.
+  `xpm kavrion` remains available for diagnostics and `status` reports
+  `enabled`/`activation`, showing the embedded floor as a reference only when
+  disabled. Opt-in activation is an upstream requirement; Kavrion systems
+  enable it with the policy package or `/etc/kavrion/profile`.
+- Tests: unit coverage for detection precedence and generic scriptlets, plus
+  integration coverage for generic install/upgrade/remove, forced mode and
+  disabled `kavrion status`. Docs updated in both languages (kernel policy,
+  Kavrion integration, CLI env vars and README).
+
 ## [0.1.1] - 2026-11-28
 
 ### Performance

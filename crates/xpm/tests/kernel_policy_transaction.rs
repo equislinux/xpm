@@ -162,24 +162,41 @@ impl Fixture {
         path
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let mut path = self.bin.as_os_str().to_os_string();
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
 
-        Command::new(env!("CARGO_BIN_EXE_xpm"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xpm"));
+        command
             .arg("-c")
             .arg(&self.config)
             .arg("--no-confirm")
             .args(args)
             .env("HOME", &self.home)
             .env("PATH", path)
+            .env("XPM_HOOKS_DIR", &self.hooks)
+            .env("XPM_ALPM_HOOKS_DIRS", &self.alpm_hooks)
+            .env("XPM_ALPM_HOOKS_NO_CHROOT", "1");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args)
             .env("XPM_KERNEL_POLICY", &self.policy)
             .env("XPM_KERNEL_POLICY_DIR", &self.policy_dir)
             .env("XPM_KAVRION_PROFILE", "kavrion")
-            .env("XPM_HOOKS_DIR", &self.hooks)
-            .env("XPM_ALPM_HOOKS_DIRS", &self.alpm_hooks)
-            .env("XPM_ALPM_HOOKS_NO_CHROOT", "1")
+            .output()
+            .expect("run xpm")
+    }
+
+    /// Generic upstream environment: no Kavrion env vars and no root files.
+    fn run_generic(&self, args: &[&str]) -> Output {
+        self.command(args)
+            .env_remove("XPM_KERNEL_POLICY")
+            .env_remove("XPM_KERNEL_POLICY_DIR")
+            .env_remove("XPM_KAVRION_PROFILE")
+            .env_remove("XPM_KAVRION")
             .output()
             .expect("run xpm")
     }
@@ -412,4 +429,85 @@ fn transaction_applies_policy_to_scriptlets_hooks_and_actions() {
         .find(|action| action.action == "module-index")
         .expect("module-index action in journal");
     assert!(action.result.starts_with("ok"), "{:?}", latest.actions);
+}
+
+#[test]
+fn disabled_mode_runs_scriptlets_and_hooks_without_policy_actions() {
+    let fixture = Fixture::new();
+
+    let allowed_marker = fixture.out("generic-allowed-hook-ran");
+    let denied_marker = fixture.out("generic-denied-hook-ran");
+    let x_marker = fixture.out("generic-x-ran");
+
+    let allowed_hook = fixture.script(
+        "generic-allowed-hook.sh",
+        &format!("#!/bin/sh\ntouch '{}'\n", allowed_marker.display()),
+    );
+    // This hook would be denied by `deny_commands` in the Kavrion policy.
+    let denied_hook = fixture.script(
+        "generic-denied-hook.sh",
+        &format!("#!/bin/sh\ntouch '{}'\n", denied_marker.display()),
+    );
+    let _x = fixture.bin_script("x", &format!("#!/bin/sh\ntouch '{}'\n", x_marker.display()));
+    fixture.hook(
+        "10-generic-allowed",
+        "kavrion-kernel",
+        &allowed_hook.display().to_string(),
+    );
+    fixture.hook(
+        "20-generic-denied-command",
+        "kavrion-kernel",
+        &denied_hook.display().to_string(),
+    );
+
+    let script = "post_install() { :; }\n";
+    let kernel = fixture.package("kavrion-kernel", "1.0-1", Some(script));
+    let linux = fixture.package("linux", "7.3.8-1", None);
+
+    let install = fixture.run_generic(&["install", kernel.to_str().expect("package path")]);
+    let out = stdout(&install);
+    assert!(
+        install.status.success(),
+        "generic install failed: {}\n{out}",
+        stderr(&install)
+    );
+    // Scriptlets that do not exist in the test root cannot run as non-root
+    // (chroot needs privileges), but no policy may skip or mark them.
+    assert!(!out.contains("scriptlet skipped"), "{out}");
+    assert!(allowed_marker.exists(), "generic ALPM hook must run");
+    assert!(
+        denied_marker.exists(),
+        "without a policy no hook command is denied"
+    );
+    assert!(
+        !x_marker.exists(),
+        "no Kavrion action may run without a policy"
+    );
+    assert!(!out.contains(":: policy:"), "{out}");
+    assert!(!out.contains("Kernel policy"), "{out}");
+
+    let journals = Journal::list(&fixture.db_path.join("journal")).expect("journals");
+    let latest = journals.first().expect("journal");
+    assert!(
+        latest.actions.is_empty(),
+        "disabled mode must not record actions: {:?}",
+        latest.actions
+    );
+
+    // `--force` keeps its generic meaning and is not attributed to a policy.
+    let forced =
+        fixture.run_generic(&["install", "--force", linux.to_str().expect("package path")]);
+    assert!(
+        forced.status.success(),
+        "generic --force install failed: {}",
+        stderr(&forced)
+    );
+    assert!(!stdout(&forced).contains("policy --force"));
+    let journals = Journal::list(&fixture.db_path.join("journal")).expect("journals");
+    let latest = journals.first().expect("journal");
+    assert!(
+        latest.forced.is_empty(),
+        "disabled mode must not journal policy --force: {:?}",
+        latest.forced
+    );
 }

@@ -28,7 +28,9 @@ pub(super) fn run(config: &XpmConfig, args: &cli::UpgradeArgs, plan: UpgradePlan
         config.options.shell_integration && config.options.root_dir != Path::new("/"),
     );
     tx.set_scriptlet_mode(config.options.scriptlet_mode);
-    tx.set_kernel_policy(load_kernel_policy()?);
+    if let Some(policy) = active_kernel_policy(config)? {
+        tx.set_kernel_policy(policy.policy);
+    }
     tx.set_parallel_upgrade_extract(config.options.parallel_upgrade_extract);
 
     // Fetch and verify the whole upgrade plan before touching the transaction.

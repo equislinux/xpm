@@ -4,8 +4,12 @@
 //! validates that data and exposes the checks xpm needs: explicit request
 //! blocking, plan validation, hook filtering and built-in transaction actions.
 //!
-//! The built-in floor always blocks Arch kernel packages unless `--force` is
-//! given; a missing policy package cannot silently re-enable Linux kernels.
+//! The engine is opt-in. [`ActiveKernelPolicy::load`] detects Kavrion mode from
+//! [`KavrionDetection`] and returns `None` when the system has not opted in, in
+//! which case the rest of xpm must keep its generic upstream behavior. When it
+//! is active, the built-in floor always blocks Arch kernel packages unless
+//! `--force` is given, so a missing policy package cannot silently re-enable
+//! Linux kernels.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -15,6 +19,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{XpmError, XpmResult};
 use crate::resolver::{DepConstraint, PackageCandidate, Requirement};
+
+mod detect;
+
+pub use detect::{
+    ActiveKernelPolicy, KavrionActivation, KavrionDetection, KavrionEnv, KavrionMode, KAVRION_ENV,
+    KAVRION_PROFILE_ENV, KERNEL_POLICY_ENV,
+};
 
 pub const DEFAULT_POLICY_PATH: &str = "/usr/share/kavrion/kernel-policy/policy.toml";
 pub const DEFAULT_OVERRIDE_DIR: &str = "/etc/kavrion/kernel-policy.d";
@@ -178,40 +189,14 @@ impl KernelPolicy {
         Self::parse(&text)
     }
 
-    /// Load the installed policy, applying local overlays. If the package is
-    /// not installed, return the built-in safety floor.
-    pub fn load_system() -> XpmResult<Self> {
-        let explicit = std::env::var_os("XPM_KERNEL_POLICY");
-        let path = explicit
-            .as_ref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_POLICY_PATH));
-
-        let mut policy = if path.exists() {
-            Self::load(&path)?
-        } else if explicit.is_some() {
-            return Err(XpmError::Policy(format!(
-                "XPM_KERNEL_POLICY points to missing file {}",
-                path.display()
-            )));
-        } else {
-            Self::builtin()
-        };
-
-        let override_dir = std::env::var_os("XPM_KERNEL_POLICY_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_OVERRIDE_DIR));
-        policy.apply_overlays(&override_dir)?;
-        policy.validate()?;
-        Ok(policy)
-    }
-
     /// Load the installed policy for an alternative root.
     ///
-    /// This is the root-aware counterpart of [`KernelPolicy::load_system`],
-    /// used by `xpm kavrion` diagnostics and tests. Explicit environment
-    /// overrides still win. When neither the policy file nor an explicit
-    /// override exists, the built-in safety floor is returned.
+    /// This is the root-aware loader used by [`ActiveKernelPolicy`] and by
+    /// `xpm kavrion` diagnostics. Explicit environment overrides still win.
+    /// When neither the policy file nor an explicit override exists, the
+    /// built-in safety floor is returned; callers that need the opt-in
+    /// behavior must go through [`ActiveKernelPolicy::load`] instead of
+    /// calling this directly.
     pub fn load_with_root(root: &Path) -> XpmResult<LoadedPolicy> {
         let explicit = std::env::var_os("XPM_KERNEL_POLICY");
         let path = explicit

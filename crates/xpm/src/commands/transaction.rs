@@ -237,7 +237,7 @@ pub(super) fn commit_transaction(
     )
     .context("failed to start the transaction journal")?;
 
-    if force {
+    if force && tx.kernel_policy().is_some() {
         journal.forced = journal
             .packages
             .iter()

@@ -57,11 +57,12 @@ pub(super) fn cmd_remove(
         return Ok(());
     }
 
-    let policy = load_kernel_policy()?;
-    let profile = policy.active_profile().context("kernel policy profile")?;
-    println!(":: Kernel policy: profile {profile}");
-    for warning in policy.check_removals(&profile, &plan, args.force)? {
-        println!(":: policy: {warning}");
+    let policy = active_kernel_policy(config)?;
+    if let Some(policy) = &policy {
+        println!(":: Kernel policy: profile {}", policy.profile);
+        for warning in policy.check_removals(&plan, args.force)? {
+            println!(":: policy: {warning}");
+        }
     }
 
     println!(":: Removing packages: {}", plan.join(", "));
@@ -79,7 +80,9 @@ pub(super) fn cmd_remove(
         config.options.shell_integration && config.options.root_dir != Path::new("/"),
     );
     tx.set_scriptlet_mode(config.options.scriptlet_mode);
-    tx.set_kernel_policy(policy);
+    if let Some(policy) = policy {
+        tx.set_kernel_policy(policy.policy);
+    }
     tx.set_save_configs(!args.nosave);
 
     // Add remove operations for each package.

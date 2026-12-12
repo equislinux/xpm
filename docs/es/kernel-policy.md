@@ -1,9 +1,36 @@
 # Política de kernels Kavrion
 
 xpm aplica la política de kernels Kavrion durante la resolución de
-instalaciones. `kavrion-kernel-policy` es un paquete de datos: incluye un TOML
-que xpm parsea, valida y aplica. Si la política no se puede cargar o validar,
-xpm falla cerrado.
+instalaciones cuando el sistema ha optado por Kavrion. `kavrion-kernel-policy`
+es un paquete de datos: incluye un TOML que xpm parsea, valida y aplica. Si la
+política no se puede cargar o validar en modo Kavrion, xpm falla cerrado.
+
+## Activación opt-in (requisito para upstream)
+
+La integración Kavrion está desactivada por defecto. Un xpm genérico no carga
+la política, no filtra candidatos, no bloquea `linux`, no omite scriptlets ni
+hooks ALPM y no ejecuta acciones Kavrion. Este es el comportamiento upstream y
+la integración opt-in es un requisito para que xpm pueda publicarse como
+gestor genérico.
+
+La detección usa el root de configuración (`root_dir`, `--root` o `--sysroot`)
+y esta precedencia:
+
+1. `XPM_KAVRION=1` fuerza el modo Kavrion; `XPM_KAVRION=0` lo desactiva aunque
+   existan política y perfil. Cualquier otro valor es un error tipado.
+2. `XPM_KERNEL_POLICY` o `XPM_KAVRION_PROFILE` definidos activan el modo.
+3. `<root>/etc/kavrion/profile` existe.
+4. `<root>/usr/share/kavrion/kernel-policy/policy.toml` existe.
+
+El perfil Kavrion se activa instalando el paquete de política o creando
+`/etc/kavrion/profile`. Para desactivarlo de forma explícita en un sistema que
+tenga ambos, usa `XPM_KAVRION=0`.
+
+`xpm kavrion status` muestra `enabled` y `activation` en `--json` y una línea
+`Kavrion mode` en texto. Con el modo desactivado, el suelo embebido se muestra
+solo como referencia (`built-in reference; not applied`) y nunca se usa para
+una transacción. El resto de comandos `xpm kavrion` siguen existiendo como
+diagnóstico de los datos instalados.
 
 ## Ficheros y perfil
 
@@ -18,9 +45,13 @@ quitar el suelo de seguridad embebido ni debilitar las reglas `deny`.
 
 Para tests y entornos aislados, xpm también lee `XPM_KERNEL_POLICY`,
 `XPM_KERNEL_POLICY_DIR` y `XPM_KAVRION_PROFILE`. Los sistemas de producción
-usan las rutas anteriores.
+usan las rutas anteriores. `XPM_KERNEL_POLICY` y `XPM_KAVRION_PROFILE` también
+activan el modo Kavrion cuando están definidos; `XPM_KAVRION` decide sobre
+ambos.
 
 ## Cómo aplica la política `xpm install`
+
+Con el modo Kavrion activado:
 
 1. **Peticiones explícitas**: se comprueban antes de resolver. Los kernels Arch
    conocidos (`linux`, `linux-lts`, `linux-zen`, `linux-hardened`, ...) se
@@ -48,15 +79,17 @@ xpm install nvidia-open --print     # Resuelve linux con kavrion-kernel
 xpm install linux --force           # Permitido, con aviso
 ```
 
-Si `kavrion-kernel-policy` no está instalado, xpm aplica un suelo embebido que
-sigue bloqueando los kernels Arch conocidos. Solo `--force` anula ese suelo;
-una política corrupta (`schema = 2`, reglas inválidas, perfil desconocido)
-aborta el comando.
+Cuando el modo Kavrion está activo y `kavrion-kernel-policy` no está
+instalado, xpm aplica un suelo embebido que sigue bloqueando los kernels Arch
+conocidos. Solo `--force` anula ese suelo; una política corrupta (`schema = 2`,
+reglas inválidas, perfil desconocido) aborta el comando. Con el modo
+desactivado no se carga ningún suelo: `linux` es un paquete normal.
 
 ## Aplicación en la transacción
 
-La política también se conecta a las transacciones de `install`, `upgrade` y
-`remove`, no solo a la planificación:
+Con el modo Kavrion activado, la política también se conecta a las
+transacciones de `install`, `upgrade` y `remove`, no solo a la planificación.
+Con el modo desactivado ninguna de estas capas se aplica:
 
 - **Scriptlets**: un paquete que casa con `[hooks].skip_scriptlets` no ejecuta
   sus funciones `.INSTALL` aunque `scriptlet_mode = "auto"`. xpm imprime
@@ -81,7 +114,9 @@ La política también se conecta a las transacciones de `install`, `upgrade` y
   consultar con `xpm history --json`. Un fallo de acción nunca revierte una
   transacción ya confirmada. Las transacciones con `--force` registran además
   un array `forced` con `package`, `operation` y el motivo `policy --force`,
-  escrito antes de modificar el sistema de ficheros.
+  escrito antes de modificar el sistema de ficheros. Ese array solo se escribe
+  cuando hay una política activa; en modo genérico `--force` conserva su
+  significado previo.
 
 ## Perfiles
 
@@ -90,8 +125,9 @@ La política también se conecta a las transacciones de `install`, `upgrade` y
 - `arch-compat` — userland Arch con la misma política de kernel. El tratamiento
   de cabeceras lo define la política (`linux_headers = "deny-unless-forced"`).
 
-El perfil se lee de `/etc/kavrion/profile`; `XPM_KAVRION_PROFILE` tiene
-precedencia para pruebas.
+En modo Kavrion el perfil se lee de `/etc/kavrion/profile`;
+`XPM_KAVRION_PROFILE` tiene precedencia para pruebas. Con el modo desactivado
+el perfil no se consulta para transacciones.
 
 ## Limitaciones actuales
 

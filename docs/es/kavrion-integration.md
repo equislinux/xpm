@@ -10,6 +10,22 @@ La política se documenta en [kernel-policy.md](kernel-policy.md). Esta página
 cubre los comandos de operación, el formato de metadatos de módulo, el índice
 y el diagnóstico de dependencias versionadas de `linux`.
 
+## Activación opt-in
+
+La integración Kavrion no está activa por defecto: un xpm genérico no carga la
+política ni altera `install`, `upgrade` o `remove`. Es un requisito para
+upstream que toda la integración sea opt-in. Se activa con el paquete
+`kavrion-kernel-policy`, creando `/etc/kavrion/profile`, definiendo
+`XPM_KERNEL_POLICY`/`XPM_KAVRION_PROFILE` o forzándola con `XPM_KAVRION=1`;
+`XPM_KAVRION=0` la desactiva aunque existan los ficheros. La detección completa
+está en [kernel-policy.md](kernel-policy.md).
+
+Con Kavrion desactivado, los comandos `xpm kavrion` siguen disponibles como
+diagnóstico, pero no se usan para transacciones. `xpm kavrion status` muestra
+`enabled: false` (y `activation`) en `--json`, y en texto
+`Kavrion mode: disabled (...)`. La política que imprime es el suelo embebido
+como referencia, marcado `built-in reference; not applied`.
+
 ## Comandos
 
 | Comando | Uso |
@@ -32,11 +48,12 @@ xpm --root /tmp/root kavrion status
 xpm --root /tmp/root kavrion modules check
 ```
 
-La política se lee de
+En modo Kavrion la política se lee de
 `<root>/usr/share/kavrion/kernel-policy/policy.toml` y los overrides de
 `<root>/etc/kavrion/kernel-policy.d`. `XPM_KERNEL_POLICY`,
 `XPM_KERNEL_POLICY_DIR` y `XPM_KAVRION_PROFILE` siguen teniendo precedencia,
-igual que en el camino de instalación.
+igual que en el camino de instalación. Con el modo desactivado estos comandos
+son solo diagnóstico y ninguna transacción aplica lo que muestran.
 
 ## Estado
 
@@ -48,8 +65,10 @@ xpm kavrion status --json
 `status` muestra:
 
 - el perfil activo y el fichero de perfil;
+- si Kavrion está activado y por qué (`activation`);
 - la ruta de la política, su origen (`file` o suelo de seguridad embebido),
-  esquema, número de perfiles y reglas, o el error de validación;
+  esquema, número de perfiles y reglas, o el error de validación. En modo
+  desactivado el origen es el suelo embebido de referencia;
 - el proveedor configurado (`kavrion-kernel` por defecto), su versión
   instalada y la última versión disponible en las bases de sync;
 - el número de módulos instalados, incidencias de validación y si existe el
@@ -109,7 +128,7 @@ La salida mapea cada entrada de `kernel.provider_provides` (normalmente
 - `blocked_patterns`: patrones como `linux-*` y `linux[0-9]*`.
 
 La lista refleja el perfil activo. Es solo diagnóstico; install, upgrade y
-remove siguen aplicando la política como antes.
+remove aplican la política solo cuando el modo Kavrion está activado.
 
 ## Módulos
 

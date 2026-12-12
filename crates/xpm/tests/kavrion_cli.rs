@@ -104,16 +104,29 @@ impl Fixture {
         Self { _tmp: tmp, root }
     }
 
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_xpm"))
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xpm"));
+        command
             .arg("--root")
             .arg(&self.root)
             .args(args)
             .env_remove("XPM_KERNEL_POLICY")
             .env_remove("XPM_KERNEL_POLICY_DIR")
             .env_remove("XPM_KAVRION_PROFILE")
-            .output()
-            .expect("run xpm")
+            .env_remove("XPM_KAVRION");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run xpm")
+    }
+
+    fn run_env(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        let mut command = self.command(args);
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().expect("run xpm")
     }
 
     fn write(&self, relative: &str, contents: &str) {
@@ -149,8 +162,11 @@ fn status_reports_policy_profile_provider_and_modules() {
         stderr(&output)
     );
     let value = json(&output);
+    assert_eq!(value["enabled"], true);
+    assert_eq!(value["activation"], "profile-file");
     assert_eq!(value["profile"], "kavrion");
     assert_eq!(value["policy"]["valid"], true);
+    assert_eq!(value["policy"]["applied"], true);
     assert_eq!(value["policy"]["schema"], 1);
     assert_eq!(value["policy"]["rules"], 3);
     assert_eq!(value["provider"]["name"], "kavrion-kernel");
@@ -351,4 +367,46 @@ fn profile_is_written_under_the_requested_root_only() {
         "arch-compat\n"
     );
     assert_eq!(fs::read_to_string(before).ok(), host_profile);
+}
+
+#[test]
+fn status_reports_disabled_mode_and_builtin_reference() {
+    let fixture = Fixture::new();
+
+    // XPM_KAVRION=0 wins over the root policy/profile files.
+    let forced_off = fixture.run_env(&["kavrion", "status", "--json"], &[("XPM_KAVRION", "0")]);
+    assert!(
+        forced_off.status.success(),
+        "status failed: {}",
+        stderr(&forced_off)
+    );
+    let value = json(&forced_off);
+    assert_eq!(value["enabled"], false);
+    assert_eq!(value["activation"], "forced-off");
+    assert_eq!(value["policy"]["source"], "builtin");
+    assert_eq!(value["policy"]["applied"], false);
+    assert_eq!(value["policy"]["version"], "builtin");
+    assert_eq!(value["policy"]["name"], "kavrion-kernel-policy");
+
+    let text = fixture.run_env(&["kavrion", "status"], &[("XPM_KAVRION", "0")]);
+    let out = stdout(&text);
+    assert!(text.status.success(), "status failed: {}", stderr(&text));
+    assert!(out.contains("Kavrion mode: disabled (forced-off)"), "{out}");
+    assert!(out.contains("built-in reference; not applied"), "{out}");
+
+    // Without force and without root files, Kavrion is off by default.
+    fs::remove_file(fixture.root.join("etc/kavrion/profile")).expect("remove profile");
+    fs::remove_file(
+        fixture
+            .root
+            .join("usr/share/kavrion/kernel-policy/policy.toml"),
+    )
+    .expect("remove policy");
+    let absent = fixture.run(&["kavrion", "status", "--json"]);
+    assert!(absent.status.success(), "{}", stderr(&absent));
+    let value = json(&absent);
+    assert_eq!(value["enabled"], false);
+    assert_eq!(value["activation"], "absent");
+    assert_eq!(value["policy"]["source"], "builtin");
+    assert_eq!(value["policy"]["applied"], false);
 }

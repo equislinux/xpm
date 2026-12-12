@@ -238,18 +238,35 @@ impl Fixture {
         fs::write(dir.join("reason"), "explicit").expect("reason");
     }
 
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_xpm"))
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xpm"));
+        command
             .arg("-c")
             .arg(&self.config)
             .arg("--no-confirm")
             .args(args)
             .env("HOME", &self.home)
+            .env("XPM_HOOKS_DIR", &self.hooks)
+            .env("XPM_ALPM_HOOKS_DIRS", &self.alpm_hooks);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args)
             .env("XPM_KERNEL_POLICY", &self.policy)
             .env("XPM_KERNEL_POLICY_DIR", &self.policy_dir)
             .env("XPM_KAVRION_PROFILE", "kavrion")
-            .env("XPM_HOOKS_DIR", &self.hooks)
-            .env("XPM_ALPM_HOOKS_DIRS", &self.alpm_hooks)
+            .output()
+            .expect("run xpm")
+    }
+
+    /// Generic upstream environment: no Kavrion env vars and no root files.
+    fn run_generic(&self, args: &[&str]) -> Output {
+        self.command(args)
+            .env_remove("XPM_KERNEL_POLICY")
+            .env_remove("XPM_KERNEL_POLICY_DIR")
+            .env_remove("XPM_KAVRION_PROFILE")
+            .env_remove("XPM_KAVRION")
             .output()
             .expect("run xpm")
     }
@@ -386,4 +403,56 @@ fn upgrade_kavrion_kernel_stays_allowed() {
         "allowed upgrade must be planned: {out}"
     );
     assert!(!out.contains("protected by policy"), "{out}");
+}
+
+#[test]
+fn disabled_mode_upgrades_and_removes_without_policy() {
+    let server = TestServer::start();
+    let fixture = Fixture::new(&server.base_url);
+    server.set(
+        &format!("/x/{}/test.db", std::env::consts::ARCH),
+        build_db(&[DbPackage {
+            name: "linux",
+            version: "7.4.0-1",
+            depends: &[],
+            provides: &[],
+        }]),
+    );
+    fixture.install_into_db("linux", "7.3.8-1", &[]);
+
+    let upgrade = fixture.run_generic(&["upgrade", "--print"]);
+    let out = stdout(&upgrade);
+    assert!(
+        upgrade.status.success(),
+        "generic upgrade failed: {}",
+        stderr(&upgrade)
+    );
+    assert!(
+        out.contains("linux 7.3.8-1 -> 7.4.0-1"),
+        "generic upgrade must keep linux: {out}"
+    );
+    assert!(!out.contains("Kernel policy"), "{out}");
+    assert!(!out.contains(":: policy:"), "{out}");
+
+    fixture.install_into_db("kavrion-kernel", "1.0-1", &["linux"]);
+    let remove = fixture.run_generic(&["remove", "--force", "kavrion-kernel"]);
+    assert!(
+        remove.status.success(),
+        "generic remove failed: {}",
+        stderr(&remove)
+    );
+    let out = stdout(&remove);
+    assert!(!out.contains("Kernel policy"), "{out}");
+    assert!(!out.contains(":: policy:"), "{out}");
+
+    let journals = Journal::list(&fixture.db_path.join("journal")).expect("journals");
+    let journal = journals
+        .iter()
+        .find(|journal| journal.action == "remove" && journal.result == "ok")
+        .expect("remove journal");
+    assert!(
+        journal.forced.is_empty(),
+        "generic --force must not journal a policy override: {:?}",
+        journal.forced
+    );
 }
