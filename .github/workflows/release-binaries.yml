@@ -1,0 +1,52 @@
+name: Release binary artifacts
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'scripts/build-release-binary.sh'
+      - '.github/workflows/release-binaries.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  binaries:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+
+    env:
+      CARGO_BUILD_JOBS: "2"
+      EXPECTED_TARGET: ${{ matrix.target }}
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Verify architecture
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$EXPECTED_TARGET"
+
+      - name: Run tests
+        run: cargo test --locked --workspace --target "$EXPECTED_TARGET"
+
+      - name: Build release binary
+        run: ./scripts/build-release-binary.sh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: xpm-${{ matrix.target }}
+          path: target/release-artifacts/${{ matrix.target }}/
+          if-no-files-found: error
